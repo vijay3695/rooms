@@ -270,16 +270,29 @@ export class HudController {
     this.hud.classList.add('visible');
   }
 
-  public showVictory(totalSmashed: number, score: number, secretsFound: number, roomsRecorded: number): void {
+  public showVictory(
+    totalSmashed: number,
+    score: number,
+    secretsFound: number,
+    roomsRecorded: number,
+    achievementsUnlocked = 0,
+    preferredWeapon: WeaponId | null = null,
+  ): void {
     this.closeModals();
     this.hideBlackout();
     this.hidePunishmentCountdown();
     this.updateWallInspect(null);
     this.titleOverlay.classList.remove('visible');
     this.hud.classList.remove('visible');
+    const weaponLine =
+      preferredWeapon === 'hammer'
+        ? ' &bull; Favorite: <strong>Sledgehammer</strong>'
+        : preferredWeapon === 'bat'
+          ? ' &bull; Favorite: <strong>Baseball Bat</strong>'
+          : '';
     this.victoryStats.innerHTML =
-      `Room 100 fell silent. Every choice you made across the previous rooms was remembered—and you remembered back. The final door swung open.<br><br>` +
-      `<strong>${totalSmashed}</strong> Objects Broken &bull; <strong>${score.toLocaleString()}</strong> Score &bull; <strong>${roomsRecorded}</strong> Rooms Remembered &bull; <strong>${secretsFound}</strong> Finds`;
+      `You walked back through Room 1. Every room before it still remembered.<br><br>` +
+      `<strong>${totalSmashed}</strong> Broken &bull; <strong>${score.toLocaleString()}</strong> Score &bull; <strong>${roomsRecorded}</strong> Rooms Remembered &bull; <strong>${secretsFound}</strong> Finds &bull; <strong>${achievementsUnlocked}/${ACHIEVEMENTS.length}</strong> Milestones${weaponLine}`;
     this.victoryOverlay.classList.add('visible');
   }
 

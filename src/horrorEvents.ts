@@ -59,8 +59,7 @@ export class HorrorEventSystem {
       ctx.room.collectible.revealed = true;
       ctx.room.collectible.mesh.visible = true;
       ctx.room.collectible.light.intensity = 1.6;
-      ctx.audio.playSpatial('observer_presence', pos, { volume: 0.72 });
-      ctx.hud.showWhisper('something was tucked behind the wardrobe...', 3.2);
+      ctx.audio.playSpatial('observer_presence', pos, { volume: 0.65 });
       ctx.onSecretRevealed();
       return;
     }
@@ -76,26 +75,23 @@ export class HorrorEventSystem {
         pos.z - 6,
       );
       ctx.audio.triggerDynamicSilence(4.0, distantPos);
-      ctx.hud.showWhisper('...the fluorescent hum just stopped.', 2.8);
       return;
     }
 
     const roll = Math.random();
     if ((prop.kind === 'tv' || prop.kind === 'crt_tv') && roll < 0.35 * intensityScale) {
-      ctx.audio.playSpatial('observer_presence', pos, { volume: 0.65 });
+      ctx.audio.playSpatial('observer_presence', pos, { volume: 0.62 });
       ctx.hud.flashScreen(
-        'radial-gradient(circle, rgba(160,220,210,0.20) 0%, rgba(4,10,9,0.65) 100%)',
-        0.34,
+        'radial-gradient(circle, rgba(160,220,210,0.16) 0%, rgba(4,10,9,0.52) 100%)',
+        0.28,
       );
-      ctx.hud.showWhisper('for a split second, the broken screen showed you from behind...', 3.0);
       ctx.onRareEvent();
     } else if (prop.kind === 'mirror' && roll < 0.42 * intensityScale) {
-      ctx.audio.playSpatial('ghost_whisper', pos, { volume: 0.72 });
+      ctx.audio.playSpatial('ghost_whisper', pos, { volume: 0.68 });
       ctx.hud.flashScreen(
-        'radial-gradient(circle, rgba(210,235,240,0.22) 0%, rgba(6,8,10,0.62) 100%)',
-        0.32,
+        'radial-gradient(circle, rgba(210,235,240,0.18) 0%, rgba(6,8,10,0.48) 100%)',
+        0.26,
       );
-      ctx.hud.showWhisper('your reflection didn’t swing when you did...', 3.0);
       ctx.onRareEvent();
     } else if (prop.kind === 'telephone' && roll < 0.48 * intensityScale) {
       const wallPos = new THREE.Vector3(
@@ -106,11 +102,9 @@ export class HorrorEventSystem {
       setTimeout(() => {
         ctx.audio.playSpatial('horror_phone_ring', wallPos, { volume: 0.75, occluded: true });
       }, 450);
-      ctx.hud.showWhisper('another telephone is ringing inside the wall...', 3.0);
       ctx.onRareEvent();
     } else if (prop.kind === 'fridge' && roll < 0.48 * intensityScale) {
-      ctx.audio.playSpatial('horror_breath', pos, { volume: 0.80, refDistance: 2.0 });
-      ctx.hud.showWhisper('something cold exhaled from inside...', 3.0);
+      ctx.audio.playSpatial('horror_breath', pos, { volume: 0.78, refDistance: 2.0 });
       ctx.onRareEvent();
     } else if ((prop.kind === 'computer' || prop.kind === 'lab_console') && roll < 0.42 * intensityScale) {
       const msg =
@@ -125,7 +119,6 @@ export class HorrorEventSystem {
         if (other.kind === 'wall_clock') other.clockStopped = true;
       }
       ctx.audio.triggerDynamicSilence(2.8);
-      ctx.hud.showWhisper('every ticking sound stopped at once...', 2.8);
       ctx.onRareEvent();
     }
   }
@@ -238,7 +231,6 @@ export class HorrorEventSystem {
       case 'power_outage': {
         ctx.triggerPowerOutage(3.6 + Math.random() * 1.8);
         ctx.audio.play('observer_presence', 0.45, 0.06);
-        ctx.hud.showWhisper('the overhead ballasts cut out...', 2.6);
         ctx.onRareEvent();
         break;
       }

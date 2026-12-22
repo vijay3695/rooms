@@ -531,25 +531,42 @@ export function generateRoomSpec(
       });
     }
 
+    const allowBehindFurnitureClue =
+      clamped >= 11 && entry.hiddenClue?.placement === 'behind_furniture';
+
     entry.optionalKinds.forEach((k) => {
       if (!usedKinds.has(k)) {
         usedKinds.add(k);
         const hidesClue =
-          hasSeq &&
-          entry.hiddenClue?.placement === 'behind_furniture' &&
-          entry.hiddenClue.behindPropKind === k;
+          allowBehindFurnitureClue &&
+          entry.hiddenClue?.behindPropKind === k;
         toPlace.push({ kind: k, role: 'optional', hidesClue });
       }
     });
 
     if (
-      hasSeq &&
-      entry.hiddenClue?.placement === 'behind_furniture' &&
-      entry.hiddenClue.behindPropKind &&
+      allowBehindFurnitureClue &&
+      entry.hiddenClue?.behindPropKind &&
       !usedKinds.has(entry.hiddenClue.behindPropKind)
     ) {
       usedKinds.add(entry.hiddenClue.behindPropKind);
       toPlace.push({ kind: entry.hiddenClue.behindPropKind, role: 'optional', hidesClue: true });
+    }
+
+    // Physical memory: Rooms 41+ occasionally echo an object you spared earlier (as an optional prop)
+    if (clamped >= 41 && clamped < 100 && ledger && (clamped % 2 === 0 || returnCount > 0)) {
+      const priorRooms = ledger.getRoomsWithDestructionHistory(clamped - 1);
+      const sparedPool: PropKind[] = [];
+      for (const r of priorRooms) {
+        for (const u of r.untouchedKinds) {
+          if (!usedKinds.has(u)) sparedPool.push(u);
+        }
+      }
+      if (sparedPool.length > 0) {
+        const echoKind = sparedPool[(clamped * 3 + returnCount) % sparedPool.length];
+        usedKinds.add(echoKind);
+        toPlace.push({ kind: echoKind, role: 'optional' });
+      }
     }
   }
 
@@ -670,6 +687,26 @@ export function generateRoomSpec(
         role: item.role,
         sequenceIndex: item.seqIdx,
       });
+    }
+  }
+
+  // Physical memory: when returning to a room after death/displacement, seating & displays silently face the doorway you enter from
+  if (returnCount > 0 && clamped >= 15 && clamped < 100) {
+    const watchingKinds = new Set<PropKind>([
+      'chair',
+      'armchair',
+      'sofa',
+      'crt_tv',
+      'tv',
+      'mirror',
+      'lamp',
+      'telephone',
+      'radio',
+    ]);
+    for (const p of props) {
+      if (!p.hidesClueId && watchingKinds.has(p.kind)) {
+        p.rotY = Math.atan2(spawnX - p.x, spawnZ - p.z);
+      }
     }
   }
 
@@ -795,20 +832,43 @@ export function generateRoomSpec(
         const realHistoryLine =
           clamped >= 21 && ledger ? ledger.buildRealHistoryWallLine(clamped, clamped * 7 + returnCount) : null;
         const msgText = realHistoryLine ?? pickAtmosphericWallMessage(clamped);
-        const wallChoices: WallSide[] = ['west', 'east', 'south'];
+        const wallChoices: WallSide[] = ['west', 'east', 'north'];
         const chosenWall = wallChoices[clamped % wallChoices.length];
         wallMessages.push({
           id: 'atmospheric_msg',
           text: msgText,
           style: realHistoryLine ? 'scratched' : 'faded_paint',
           wall: chosenWall,
-          offsetAlongWall: ((clamped % 5) - 2) * 0.12,
+          offsetAlongWall: chosenWall === 'north' ? -0.35 : ((clamped % 5) - 2) * 0.12,
           yPos: 1.66,
           isHidden: true,
           gazeBehavior: clamped % 4 === 0 ? 'one_shot' : clamped % 3 === 0 ? 'brief_flash' : 'fade_in',
-          gazeAngleDeg: 28,
-          gazeDistance: 7.5,
+          gazeAngleDeg: clamped <= 25 ? 34 : 28,
+          gazeDistance: 8.2,
           label: 'WALL MARKING',
+        });
+      }
+
+      // Preserve non-puzzle behind-furniture lore clues (e.g. Room 14 wardrobe) even in free-smash rooms
+      if (entry.hiddenClue?.placement === 'behind_furniture' && hiddenClueWallPos) {
+        const rawText = entry.hiddenClue.text.replace(/^[^\n]*:\n/, '').trim();
+        const isOldSequenceText = /^(1\.|JAM |IT LIED|BEHIND)/i.test(rawText) || /\n(1\.|2\.|3\.)/.test(rawText);
+        const clueText = isOldSequenceText
+          ? pickAtmosphericWallMessage(clamped + 5)
+          : rawText;
+        wallMessages.push({
+          id: 'hidden_clue',
+          text: clueText,
+          style: 'scratched',
+          wall: hiddenClueWallPos.wall,
+          offsetAlongWall: hiddenClueWallPos.offsetAlongWall,
+          yPos: 1.58,
+          isHidden: true,
+          hiddenBehindPropKind: entry.hiddenClue.behindPropKind,
+          gazeBehavior: 'behind_furniture',
+          gazeAngleDeg: 38,
+          gazeDistance: 8.0,
+          label: 'SCRATCHED BEHIND FURNITURE',
         });
       }
     }
@@ -948,7 +1008,7 @@ export function generateRoomSpec(
   }
 
   const markingSeeds: number[] = [];
-  if (clamped >= 16 && clamped < 100 && clamped % 2 === 0) {
+  if (clamped >= 13 && clamped < 100 && (clamped % 2 === 0 || clamped === 13)) {
     markingSeeds.push(clamped * 3 + 1);
   }
 

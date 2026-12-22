@@ -91,6 +91,7 @@ class RoomSmashGame {
   // Room 100 Memory Trial & Blackout/Displacement state
   private room100ResumeIndex = 0;
   private room100NextTrialTimer = 0;
+  private inEpilogue = false;
   private blackoutActive = false;
   private blackoutElapsed = 0;
   private blackoutDuration = 5.4;
@@ -294,7 +295,6 @@ class RoomSmashGame {
     const def = ACHIEVEMENTS.find((a) => a.id === id);
     if (!def) return;
     this.unlockedAchievements.add(id);
-    this.hud.showToast('ACHIEVEMENT UNLOCKED', `${def.title} — ${def.description}`, 4.2);
     void writeSaveData(this.buildSaveData());
   }
 
@@ -457,6 +457,7 @@ class RoomSmashGame {
     this.lastCheckpoint = 1;
     this.roomDeaths = {};
     this.room100ResumeIndex = 0;
+    this.inEpilogue = false;
     this.ledger.resetForNewRun();
     this.saveData = this.buildSaveData();
     void writeSaveData(this.saveData);
@@ -517,6 +518,7 @@ class RoomSmashGame {
     this.horrorEvents.resetForRoom(targetLevel);
     this.powerOutageTimer = 0;
     this.room100NextTrialTimer = 0;
+    this.inEpilogue = false;
     this.controlLocked = false;
     this.cameraRollOverride = 0;
     this.cameraFovOverride = null;
@@ -554,7 +556,7 @@ class RoomSmashGame {
     this.scene.fog = new THREE.FogExp2(spec.theme.fogColor, spec.theme.fogDensity);
     this.scene.background = new THREE.Color(spec.theme.fogColor);
 
-    this.audio.setSectorAtmosphere(spec.theme, spec.roomCue);
+    this.audio.setSectorAtmosphere(spec.theme, spec.roomCue, targetLevel);
 
     // Position player near south wall facing the room cleanly
     this.playerPos.set(0, 0, spec.depth * 0.5 - 1.55);
@@ -632,6 +634,11 @@ class RoomSmashGame {
       this.triggerRoomClearFinale();
       return;
     }
+    if (q.trialMode === 'weapon') {
+      spawnRoom100TrialSet(this.currentRoom, ['mirror'], q.promptText, this.assets, this.world);
+      this.syncHudCounts();
+      return;
+    }
     const candidates: PropKind[] = [q.answerKind, ...q.distractorKinds];
     // Deterministic shuffle per trial so the answer isn't always in slot 0
     for (let i = candidates.length - 1; i > 0; i--) {
@@ -642,6 +649,87 @@ class RoomSmashGame {
     }
     spawnRoom100TrialSet(this.currentRoom, candidates, q.promptText, this.assets, this.world);
     this.syncHudCounts();
+  }
+
+  /**
+   * Quiet Room 1 callback epilogue after clearing Room 100:
+   * Normal yellow waiting room, gentle fluorescent hum, zero horror UI, zero entities.
+   * Anything you broke in Room 1 is gone; anything spared remains standing; the door is already open.
+   */
+  private loadEpilogueRoom1(): void {
+    this.inEpilogue = true;
+    this.level = 100;
+    this.destruction.clearAll();
+    if (this.currentRoom) {
+      this.scene.remove(this.currentRoom.group);
+      this.currentRoom.dispose();
+      this.currentRoom = null;
+    }
+
+    const r1History = this.ledger.getRoomEntry(1);
+    const brokenKinds = new Set<PropKind>(r1History?.destroyed.map((d) => d.kind) ?? []);
+    const spec = generateRoomSpec(1, 0, this.ledger, this.collectedLoreIds);
+    spec.roomName = 'THE WELCOME HALL';
+    spec.props = r1History ? spec.props.filter((p) => !brokenKinds.has(p.kind)) : [];
+    spec.spookies = [];
+    spec.collectible = null;
+    spec.wallMessages = [];
+    if (r1History && r1History.destroyed.length > 0) {
+      const first = r1History.destroyed[0];
+      spec.wallMessages.push({
+        id: 'epilogue_first',
+        text: `FIRST: ${PROP_CATALOG[first.kind].shortName}.`,
+        style: 'faded_paint',
+        wall: 'north',
+        offsetAlongWall: -0.35,
+        yPos: 1.72,
+        isHidden: true,
+        gazeBehavior: 'always_subtle',
+        gazeAngleDeg: 55,
+        gazeDistance: 14,
+        label: 'FAINT PAINT',
+      });
+    }
+
+    const room = buildRoom(spec, this.assets, this.world);
+    room.doorOpening = true;
+    room.doorOpenProgress = 1;
+    room.doorPivot.rotation.y = Math.PI * 0.62;
+    room.doorStatusMat.color.setHex(0xe8e2b2);
+    room.doorStatusMat.emissive.setHex(0xd4cc86);
+    room.doorLight.color.setHex(0xf2ecc4);
+    room.doorLight.intensity = 2.6;
+    const col = this.world.colliders.get(room.doorColliderHandle);
+    if (col) col.setEnabled(false);
+
+    this.currentRoom = room;
+    this.scene.add(room.group);
+
+    this.hemiLight.color.setHex(spec.theme.ambientColor);
+    this.hemiLight.groundColor.setHex(spec.theme.groundAmbientColor);
+    this.hemiLight.intensity = spec.theme.ambientIntensity * 1.15;
+    this.dirLight.color.setHex(spec.theme.lightColor);
+    this.dirLight.intensity = spec.theme.lightIntensity * 1.08;
+    this.scene.fog = new THREE.FogExp2(spec.theme.fogColor, 0.01);
+    this.scene.background = new THREE.Color(spec.theme.fogColor);
+
+    this.audio.setRoom100Silent(false);
+    this.audio.setBgmMode('silent');
+    this.audio.setSectorAtmosphere(spec.theme, 'distant_hum', 1);
+
+    this.playerPos.set(0, 0, spec.depth * 0.5 - 1.55);
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.yaw = 0;
+    this.pitch = -0.02;
+    this.roomTransitionLock = 0.6;
+    this.controlLocked = false;
+    this.cameraRollOverride = 0;
+    this.cameraFovOverride = null;
+    this.hud.hidePunishmentCountdown();
+    this.hud.updateWallInspect(null);
+    this.hud.updateRoom(1, 'THE WELCOME HALL', spec.theme.sectorCode, false);
+    this.hud.updateCounts('free_smash', 0, spec.props.length, true, this.totalSmashed, this.score);
   }
 
   public selectWeapon(weapon: WeaponId): void {
@@ -905,8 +993,7 @@ class RoomSmashGame {
           clue.revealed = true;
           clue.gazeBehavior = 'fade_in';
           clue.mesh.visible = true;
-          this.audio.playSpatial('lore_pickup', hitPoint, { volume: 0.85 });
-          this.hud.showWhisper('something is scratched into the wall behind it...', 3.2);
+          this.audio.playSpatial('lore_pickup', hitPoint, { volume: 0.75 });
           this.secretsFound++;
           this.unlockAchievement('secret_finder');
         }
@@ -915,8 +1002,8 @@ class RoomSmashGame {
       // ---------------------------------------------------------------------
       // ROOM 100 — THE MEMORY TRIAL EVALUATION
       // ---------------------------------------------------------------------
-      if (this.level === 100) {
-        const res = this.room100Trial.evaluateAnswer(prop.kind);
+      if (this.level === 100 && !this.inEpilogue) {
+        const res = this.room100Trial.evaluateAnswer(prop.kind, weaponId);
         if (res.correct) {
           this.audio.playMemoryTrialReact(true);
           this.room100ResumeIndex = this.room100Trial.getCurrentIndex();
@@ -1473,7 +1560,7 @@ class RoomSmashGame {
         } else if (wm.gazeBehavior === 'always_subtle') {
           targetOpacity = 0.55;
         } else {
-          targetOpacity = 0.0;
+          targetOpacity = wm.gazeBehavior === 'behind_furniture' ? 0.0 : 0.06;
           if (wm.gazeBehavior === 'brief_flash') {
             wm.seenDuration = 0;
           }
@@ -1836,16 +1923,24 @@ class RoomSmashGame {
 
         if (dist < 4.4 || (lookDot > 0.90 && dist < 15)) {
           s.lookExposure += dt;
-          if (dist < 4.4 || s.lookExposure > 0.55) {
+          const threshold = s.behaviorMode === 'stare_still' ? 2.4 : s.behaviorMode === 'blink_gone' ? 0.32 : 0.65;
+          if (dist < 4.4 || s.lookExposure > threshold) {
             s.vanished = true;
             s.root.visible = false;
             s.rimLight.intensity = 0;
-            this.destruction.spawnShadowDissolve(s.root.position, true);
-            this.audio.playSpatial('observer_presence', s.root.position, { volume: 0.75 });
-            this.hud.showWhisper('the tall figure by the doorway is gone...', 3.2);
+            if (s.behaviorMode === 'classic_retreat') {
+              this.destruction.spawnShadowDissolve(s.root.position, true);
+              this.audio.playSpatial('observer_presence', s.root.position, { volume: 0.62 });
+            }
             this.unlockAchievement('observer_seen');
           }
         } else {
+          if (s.behaviorMode === 'blink_gone' && s.lookExposure > 0.08) {
+            // Silently gone the moment you look away
+            s.vanished = true;
+            s.root.visible = false;
+            s.rimLight.intensity = 0;
+          }
           s.lookExposure = Math.max(0, s.lookExposure - dt * 1.5);
         }
         continue;
@@ -1938,24 +2033,43 @@ class RoomSmashGame {
           const lookDot = toEntity.dot(this.tmpDir);
           if (lookDot > 0.855) {
             s.lookExposure += dt;
-            if (s.lookExposure >= 0.16) {
+            const threshold =
+              s.behaviorMode === 'stare_still' ? 2.2 : s.behaviorMode === 'blink_gone' ? 0.24 : 0.18;
+            if (s.lookExposure >= threshold) {
+              if (s.behaviorMode === 'blink_gone') {
+                // Silent instant disappearance — leaves you doubting whether you saw it
+                s.lurkState = 'dormant';
+                s.vanished = true;
+                s.stateTimer = 0;
+                s.root.visible = false;
+                s.rimLight.intensity = 0;
+                continue;
+              }
               s.lurkState = 'retreating';
-              this.destruction.spawnShadowDissolve(s.root.position, s.kind === 'ghost');
-              this.audio.playSpatial(
-                s.kind === 'ghost' ? 'ghost_whisper' : 'spooky_sting',
-                s.root.position,
-                { volume: 0.62 },
-              );
-              this.audio.playSpatial('spooky_poof', s.root.position, { volume: 0.40 });
-              this.triggerShake(0.014, 0.15);
-              this.hud.flashScreen(
-                'radial-gradient(circle, rgba(20,24,20,0.06) 20%, rgba(5,6,4,0.58) 100%)',
-                0.35,
-              );
-              this.whisperCounter++;
-              this.hud.showWhisper(pickWhisper(this.whisperCounter + this.level), 2.8);
+              if (s.behaviorMode === 'classic_retreat') {
+                this.destruction.spawnShadowDissolve(s.root.position, s.kind === 'ghost');
+                this.audio.playSpatial(
+                  s.kind === 'ghost' ? 'ghost_whisper' : 'spooky_sting',
+                  s.root.position,
+                  { volume: 0.55 },
+                );
+                this.audio.playSpatial('spooky_poof', s.root.position, { volume: 0.28 });
+                this.triggerShake(0.012, 0.12);
+                this.hud.flashScreen(
+                  'radial-gradient(circle, rgba(20,24,20,0.04) 20%, rgba(5,6,4,0.42) 100%)',
+                  0.26,
+                );
+              }
             }
           } else {
+            if (s.behaviorMode === 'blink_gone' && s.lookExposure > 0.06) {
+              s.lurkState = 'dormant';
+              s.vanished = true;
+              s.stateTimer = 0;
+              s.root.visible = false;
+              s.rimLight.intensity = 0;
+              continue;
+            }
             s.lookExposure = Math.max(0, s.lookExposure - dt * 2.0);
           }
         }
@@ -2022,6 +2136,13 @@ class RoomSmashGame {
     if (!this.currentRoom || !this.currentRoom.doorOpening || this.roomTransitionLock > 0) return;
     if (this.playerPos.z < this.currentRoom.exitZ && Math.abs(this.playerPos.x) < 0.95) {
       if (this.level >= 100) {
+        if (!this.inEpilogue) {
+          this.room100ResumeIndex = 0;
+          this.ledger.setDisplacementState(null);
+          this.loadEpilogueRoom1();
+          return;
+        }
+        this.inEpilogue = false;
         this.screen = 'victory';
         this.room100ResumeIndex = 0;
         this.ledger.setDisplacementState(null);
@@ -2036,6 +2157,8 @@ class RoomSmashGame {
           this.score,
           this.secretsFound,
           this.ledger.getRoomsWithDestructionHistory(99).length,
+          this.unlockedAchievements.size,
+          this.ledger.getPreferredWeapon(),
         );
         return;
       }
@@ -2171,12 +2294,13 @@ class RoomSmashGame {
       },
       smashNext() {
         if (!self.currentRoom) return false;
-        if (self.level === 100) {
+        if (self.level === 100 && !self.inEpilogue) {
           const q = self.room100Trial.getCurrentQuestion();
           if (q) {
             const prop = self.currentRoom.props.find((p) => !p.destroyed && p.kind === q.answerKind);
             if (prop) {
-              self.damageProp(prop, prop.hp + 5, new THREE.Vector3(0, 0.2, -1).normalize(), 12, true);
+              const useHeavy = q.trialMode === 'weapon' ? q.answerWeapon === 'hammer' : true;
+              self.damageProp(prop, prop.hp + 5, new THREE.Vector3(0, 0.2, -1).normalize(), 12, useHeavy);
               return true;
             }
           }
@@ -2204,7 +2328,7 @@ class RoomSmashGame {
         if (!self.currentRoom) return;
         let guard = 24;
         while (guard-- > 0 && handle.smashNext()) {
-          if (self.level === 100 && self.room100NextTrialTimer > 0) {
+          if (self.level === 100 && !self.inEpilogue && self.room100NextTrialTimer > 0) {
             self.room100NextTrialTimer = 0;
             self.spawnCurrentRoom100Trial();
           }
@@ -2212,8 +2336,17 @@ class RoomSmashGame {
       },
       triggerWrongSequence() {
         if (!self.currentRoom) return false;
-        if (self.level === 100) {
+        if (self.level === 100 && !self.inEpilogue) {
           const q = self.room100Trial.getCurrentQuestion();
+          if (q?.trialMode === 'weapon') {
+            const prop = self.currentRoom.props.find((p) => !p.destroyed && p.kind === q.answerKind);
+            if (prop) {
+              const wrongHeavy = q.answerWeapon !== 'hammer';
+              self.damageProp(prop, prop.hp + 5, new THREE.Vector3(0, 0.2, -1).normalize(), 12, wrongHeavy);
+              return true;
+            }
+            return false;
+          }
           const wrong = self.currentRoom.props.find((p) => !p.destroyed && p.kind !== q?.answerKind);
           if (wrong) {
             self.damageProp(wrong, wrong.hp + 5, new THREE.Vector3(0, 0.2, -1).normalize(), 12, true);
