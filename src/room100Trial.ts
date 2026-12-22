@@ -1,5 +1,5 @@
 import { PlayerHistoryLedger, RoomHistoryEntry } from './historyLedger';
-import { PROP_CATALOG, PropKind } from './types';
+import { PROP_CATALOG, PropKind, WeaponId } from './types';
 
 export interface MemoryTrialQuestion {
   id: string;
@@ -8,6 +8,8 @@ export interface MemoryTrialQuestion {
   distractorKinds: PropKind[];
   sourceLevel: number | null; // null only if fallback environmental question
   isFallback: boolean;
+  trialMode?: 'prop' | 'weapon';
+  answerWeapon?: WeaponId;
 }
 
 const ORDINAL_WORDS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH'];
@@ -89,7 +91,10 @@ export class Room100MemoryTrial {
     return this.completed;
   }
 
-  public evaluateAnswer(destroyedKind: PropKind): {
+  public evaluateAnswer(
+    destroyedKind: PropKind,
+    weaponUsed?: WeaponId,
+  ): {
     correct: boolean;
     trialCompleted: boolean;
     allCompleted: boolean;
@@ -100,7 +105,12 @@ export class Room100MemoryTrial {
       return { correct: true, trialCompleted: true, allCompleted: true, sourceLevel: null };
     }
 
-    if (destroyedKind === q.answerKind) {
+    const isCorrect =
+      q.trialMode === 'weapon' && q.answerWeapon
+        ? weaponUsed === q.answerWeapon
+        : destroyedKind === q.answerKind;
+
+    if (isCorrect) {
       this.currentIndex++;
       if (this.currentIndex >= this.questions.length) {
         this.completed = true;
@@ -229,6 +239,36 @@ export class Room100MemoryTrial {
         sourceLevel: failed.level,
         isFallback: false,
       });
+    }
+
+    // Trial 4b: Weapon-memory question (break the single mirror using the exact weapon you used / favor)
+    const weaponRecRoom = rooms.find((r) => r.destroyed.length >= 1 && r.destroyed[0].weaponUsed);
+    if (weaponRecRoom && weaponRecRoom.destroyed[0].weaponUsed) {
+      const rec = weaponRecRoom.destroyed[0];
+      questions.push({
+        id: `trial_weapon_${weaponRecRoom.level}`,
+        promptText: `HOW DID YOU BREAK THE\n${PROP_CATALOG[rec.kind].shortName} IN ROOM ${weaponRecRoom.level}?\nBREAK THE MIRROR WITH IT.`,
+        answerKind: 'mirror',
+        distractorKinds: [],
+        sourceLevel: weaponRecRoom.level,
+        isFallback: false,
+        trialMode: 'weapon',
+        answerWeapon: rec.weaponUsed,
+      });
+    } else {
+      const pref = ledger.getPreferredWeapon();
+      if (pref) {
+        questions.push({
+          id: 'trial_weapon_pref',
+          promptText: 'WHICH ONE DO YOU\nREACH FOR FIRST?\nBREAK THE MIRROR WITH IT.',
+          answerKind: 'mirror',
+          distractorKinds: [],
+          sourceLevel: null,
+          isFallback: false,
+          trialMode: 'weapon',
+          answerWeapon: pref,
+        });
+      }
     }
 
     // If the player has < 3 real history questions (e.g. jumped directly to Room 100),

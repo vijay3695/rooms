@@ -104,6 +104,8 @@ export class AudioSystem {
   private room100SilentMode = false;
   private currentAmbienceStyle: RoomThemeConfig['ambienceStyle'] = 'fluorescent';
   private currentRoomCue: RoomAudioCue = 'distant_hum';
+  private recentRoomCues: RoomAudioCue[] = [];
+  private currentLevel = 1;
   private microAmbienceTimer = 3.5;
   private roomCueTimer = 7.0;
   private entityTension = 0;
@@ -303,9 +305,18 @@ export class AudioSystem {
     }
   }
 
-  public setSectorAtmosphere(theme: RoomThemeConfig, roomCue: RoomAudioCue = 'distant_hum'): void {
+  public setSectorAtmosphere(
+    theme: RoomThemeConfig,
+    roomCue: RoomAudioCue = 'distant_hum',
+    level = this.currentLevel,
+  ): void {
     this.currentAmbienceStyle = theme.ambienceStyle;
     this.currentRoomCue = roomCue;
+    this.currentLevel = level;
+    if (level >= 11 && level < 100 && roomCue !== 'distant_hum' && !this.recentRoomCues.includes(roomCue)) {
+      this.recentRoomCues.push(roomCue);
+      if (this.recentRoomCues.length > 8) this.recentRoomCues.shift();
+    }
     this.roomCueTimer = 4.5 + Math.random() * 4.0;
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -395,7 +406,12 @@ export class AudioSystem {
         1.4,
         playerPos.z + Math.sin(ang) * 4.5,
       );
-      this.playRoomCue(this.currentRoomCue, pos);
+      const pastCues = this.recentRoomCues.filter((c) => c !== this.currentRoomCue);
+      const useMemoryCue = this.currentLevel >= 25 && pastCues.length > 0 && Math.random() < 0.28;
+      const cueToPlay = useMemoryCue
+        ? pastCues[Math.floor(Math.random() * pastCues.length)]
+        : this.currentRoomCue;
+      this.playRoomCue(cueToPlay, pos);
     }
 
     this.microAmbienceTimer -= dt;
@@ -764,48 +780,77 @@ export class AudioSystem {
       case 'typewriter': {
         try {
           const now = this.ctx.currentTime;
-          const osc = this.ctx.createOscillator();
-          const gain = this.ctx.createGain();
-          if (cue === 'music_box') {
-            osc.type = 'sine';
-            const notes = [523.25, 659.25, 587.33, 493.88];
-            const f = notes[Math.floor(Math.random() * notes.length)];
-            osc.frequency.setValueAtTime(f, now);
-            gain.gain.setValueAtTime(0.11, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.68);
-          } else if (cue === 'heart_monitor') {
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(880, now);
-            gain.gain.setValueAtTime(0.08, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.14);
-          } else if (cue === 'fridge_knock') {
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(118, now);
-            osc.frequency.exponentialRampToValueAtTime(52, now + 0.08);
-            gain.gain.setValueAtTime(0.20, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.10);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.12);
+          const panner = this.ctx.createPanner();
+          panner.panningModel = this.settings.headphoneMode ? 'HRTF' : 'equalpower';
+          panner.distanceModel = 'inverse';
+          panner.refDistance = 1.8;
+          panner.maxDistance = 24;
+          panner.rolloffFactor = 1.35;
+          if (panner.positionX) {
+            panner.positionX.setValueAtTime(worldPos.x, now);
+            panner.positionY.setValueAtTime(worldPos.y, now);
+            panner.positionZ.setValueAtTime(worldPos.z, now);
           } else {
-            // clock_tick or typewriter
-            osc.type = 'square';
-            osc.frequency.setValueAtTime(cue === 'clock_tick' ? 1200 : 1800, now);
-            gain.gain.setValueAtTime(0.06, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.04);
+            panner.setPosition(worldPos.x, worldPos.y, worldPos.z);
+          }
+          const lpf = this.ctx.createBiquadFilter();
+          lpf.type = 'lowpass';
+          lpf.frequency.value = cue === 'music_box' ? 1450 : 920;
+          lpf.connect(panner);
+          panner.connect(this.spatial3dGain);
+
+          const triggerTone = (
+            type: OscillatorType,
+            freqStart: number,
+            freqEnd: number,
+            startOffset: number,
+            dur: number,
+            peak: number,
+          ) => {
+            if (!this.ctx) return;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = type;
+            const t0 = now + startOffset;
+            osc.frequency.setValueAtTime(freqStart, t0);
+            if (freqEnd !== freqStart) {
+              osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + dur);
+            }
+            g.gain.setValueAtTime(0.0001, t0);
+            g.gain.linearRampToValueAtTime(peak, t0 + Math.min(0.008, dur * 0.2));
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+            osc.connect(g);
+            g.connect(lpf);
+            osc.start(t0);
+            osc.stop(t0 + dur + 0.02);
+          };
+
+          if (cue === 'music_box') {
+            const notes = [523.25, 659.25, 587.33, 493.88, 440.0];
+            for (let n = 0; n < 3; n++) {
+              const f = notes[(Math.floor(Math.random() * notes.length) + n) % notes.length];
+              triggerTone('sine', f, f * 0.996, n * 0.42, 0.72, 0.085);
+              triggerTone('triangle', f * 2.008, f * 2.0, n * 0.42, 0.44, 0.022);
+            }
+          } else if (cue === 'heart_monitor') {
+            triggerTone('sine', 790, 785, 0, 0.13, 0.065);
+            triggerTone('sine', 790, 785, 0.88, 0.13, 0.055);
+          } else if (cue === 'fridge_knock') {
+            // Hollow muted double-knock from inside metal casing
+            triggerTone('triangle', 128, 48, 0, 0.11, 0.22);
+            triggerTone('sine', 240, 95, 0, 0.06, 0.07);
+            triggerTone('triangle', 116, 44, 0.16, 0.12, 0.26);
+          } else if (cue === 'clock_tick') {
+            // Warm wooden tick-tock cadence instead of sharp square click
+            triggerTone('triangle', 760, 260, 0, 0.045, 0.075);
+            triggerTone('triangle', 610, 210, 0.5, 0.045, 0.06);
+          } else {
+            // Muted typewriter key burst
+            const taps = 2 + Math.floor(Math.random() * 3);
+            for (let t = 0; t < taps; t++) {
+              const dt = t * (0.09 + Math.random() * 0.05);
+              triggerTone('triangle', 980 + Math.random() * 240, 280, dt, 0.032, 0.055);
+            }
           }
         } catch {
           // Ignore

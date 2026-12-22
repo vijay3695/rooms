@@ -294,7 +294,6 @@ export class PunishmentSystem {
         cb.setCameraRollOverride(0);
         cb.setCameraFovOverride(null);
         cb.setControlLock(false);
-        cb.hud.showWhisper('the wall spat you back out. do not keep it waiting.', 3.8);
       }
       return;
     }
@@ -338,7 +337,6 @@ export class PunishmentSystem {
       f.flickerTimer = 2.8;
     }
     cb.audio.triggerDynamicSilence(3.0);
-    cb.hud.showWhisper('the lights are flickering... something is pacing outside the walls.', 3.4);
   }
 
   private enterIdleStage2(_room: BuiltRoom, cb: PunishmentCallbacks): void {
@@ -346,7 +344,6 @@ export class PunishmentSystem {
     this.idleStepCooldown = 0.4;
     cb.triggerPowerOutage(14.0);
     cb.audio.playElectricalShutdown();
-    cb.hud.showWhisper('the lights died. something is moving through the drywall...', 3.6);
   }
 
   private enterIdleStage3(room: BuiltRoom, cb: PunishmentCallbacks): void {
@@ -363,6 +360,5 @@ export class PunishmentSystem {
 
     cb.setControlLock(true);
     cb.audio.playWallPullDistortion();
-    cb.hud.showBanner('THE ROOM DOES NOT WAIT', 'SOMETHING GRABBED YOU', 2.8, true);
   }
 }

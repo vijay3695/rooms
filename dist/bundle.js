@@ -635,6 +635,8 @@ var AudioSystem = class {
   room100SilentMode = false;
   currentAmbienceStyle = "fluorescent";
   currentRoomCue = "distant_hum";
+  recentRoomCues = [];
+  currentLevel = 1;
   microAmbienceTimer = 3.5;
   roomCueTimer = 7;
   entityTension = 0;
@@ -802,9 +804,14 @@ var AudioSystem = class {
     } catch {
     }
   }
-  setSectorAtmosphere(theme, roomCue = "distant_hum") {
+  setSectorAtmosphere(theme, roomCue = "distant_hum", level = this.currentLevel) {
     this.currentAmbienceStyle = theme.ambienceStyle;
     this.currentRoomCue = roomCue;
+    this.currentLevel = level;
+    if (level >= 11 && level < 100 && roomCue !== "distant_hum" && !this.recentRoomCues.includes(roomCue)) {
+      this.recentRoomCues.push(roomCue);
+      if (this.recentRoomCues.length > 8) this.recentRoomCues.shift();
+    }
     this.roomCueTimer = 4.5 + Math.random() * 4;
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -876,7 +883,10 @@ var AudioSystem = class {
         1.4,
         playerPos.z + Math.sin(ang) * 4.5
       );
-      this.playRoomCue(this.currentRoomCue, pos);
+      const pastCues = this.recentRoomCues.filter((c) => c !== this.currentRoomCue);
+      const useMemoryCue = this.currentLevel >= 25 && pastCues.length > 0 && Math.random() < 0.28;
+      const cueToPlay = useMemoryCue ? pastCues[Math.floor(Math.random() * pastCues.length)] : this.currentRoomCue;
+      this.playRoomCue(cueToPlay, pos);
     }
     this.microAmbienceTimer -= dt;
     if (this.microAmbienceTimer <= 0) {
@@ -1198,47 +1208,65 @@ var AudioSystem = class {
       case "typewriter": {
         try {
           const now = this.ctx.currentTime;
-          const osc = this.ctx.createOscillator();
-          const gain = this.ctx.createGain();
-          if (cue === "music_box") {
-            osc.type = "sine";
-            const notes = [523.25, 659.25, 587.33, 493.88];
-            const f = notes[Math.floor(Math.random() * notes.length)];
-            osc.frequency.setValueAtTime(f, now);
-            gain.gain.setValueAtTime(0.11, now);
-            gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.65);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.68);
-          } else if (cue === "heart_monitor") {
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(880, now);
-            gain.gain.setValueAtTime(0.08, now);
-            gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.12);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.14);
-          } else if (cue === "fridge_knock") {
-            osc.type = "triangle";
-            osc.frequency.setValueAtTime(118, now);
-            osc.frequency.exponentialRampToValueAtTime(52, now + 0.08);
-            gain.gain.setValueAtTime(0.2, now);
-            gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.1);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.12);
+          const panner = this.ctx.createPanner();
+          panner.panningModel = this.settings.headphoneMode ? "HRTF" : "equalpower";
+          panner.distanceModel = "inverse";
+          panner.refDistance = 1.8;
+          panner.maxDistance = 24;
+          panner.rolloffFactor = 1.35;
+          if (panner.positionX) {
+            panner.positionX.setValueAtTime(worldPos.x, now);
+            panner.positionY.setValueAtTime(worldPos.y, now);
+            panner.positionZ.setValueAtTime(worldPos.z, now);
           } else {
-            osc.type = "square";
-            osc.frequency.setValueAtTime(cue === "clock_tick" ? 1200 : 1800, now);
-            gain.gain.setValueAtTime(0.06, now);
-            gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.03);
-            osc.connect(gain);
-            gain.connect(this.spatial3dGain);
-            osc.start(now);
-            osc.stop(now + 0.04);
+            panner.setPosition(worldPos.x, worldPos.y, worldPos.z);
+          }
+          const lpf = this.ctx.createBiquadFilter();
+          lpf.type = "lowpass";
+          lpf.frequency.value = cue === "music_box" ? 1450 : 920;
+          lpf.connect(panner);
+          panner.connect(this.spatial3dGain);
+          const triggerTone = (type, freqStart, freqEnd, startOffset, dur, peak) => {
+            if (!this.ctx) return;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = type;
+            const t0 = now + startOffset;
+            osc.frequency.setValueAtTime(freqStart, t0);
+            if (freqEnd !== freqStart) {
+              osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + dur);
+            }
+            g.gain.setValueAtTime(1e-4, t0);
+            g.gain.linearRampToValueAtTime(peak, t0 + Math.min(8e-3, dur * 0.2));
+            g.gain.exponentialRampToValueAtTime(1e-4, t0 + dur);
+            osc.connect(g);
+            g.connect(lpf);
+            osc.start(t0);
+            osc.stop(t0 + dur + 0.02);
+          };
+          if (cue === "music_box") {
+            const notes = [523.25, 659.25, 587.33, 493.88, 440];
+            for (let n = 0; n < 3; n++) {
+              const f = notes[(Math.floor(Math.random() * notes.length) + n) % notes.length];
+              triggerTone("sine", f, f * 0.996, n * 0.42, 0.72, 0.085);
+              triggerTone("triangle", f * 2.008, f * 2, n * 0.42, 0.44, 0.022);
+            }
+          } else if (cue === "heart_monitor") {
+            triggerTone("sine", 790, 785, 0, 0.13, 0.065);
+            triggerTone("sine", 790, 785, 0.88, 0.13, 0.055);
+          } else if (cue === "fridge_knock") {
+            triggerTone("triangle", 128, 48, 0, 0.11, 0.22);
+            triggerTone("sine", 240, 95, 0, 0.06, 0.07);
+            triggerTone("triangle", 116, 44, 0.16, 0.12, 0.26);
+          } else if (cue === "clock_tick") {
+            triggerTone("triangle", 760, 260, 0, 0.045, 0.075);
+            triggerTone("triangle", 610, 210, 0.5, 0.045, 0.06);
+          } else {
+            const taps = 2 + Math.floor(Math.random() * 3);
+            for (let t = 0; t < taps; t++) {
+              const dt = t * (0.09 + Math.random() * 0.05);
+              triggerTone("triangle", 980 + Math.random() * 240, 280, dt, 0.032, 0.055);
+            }
           }
         } catch {
         }
@@ -2450,8 +2478,7 @@ var HorrorEventSystem = class {
       ctx.room.collectible.revealed = true;
       ctx.room.collectible.mesh.visible = true;
       ctx.room.collectible.light.intensity = 1.6;
-      ctx.audio.playSpatial("observer_presence", pos, { volume: 0.72 });
-      ctx.hud.showWhisper("something was tucked behind the wardrobe...", 3.2);
+      ctx.audio.playSpatial("observer_presence", pos, { volume: 0.65 });
       ctx.onSecretRevealed();
       return;
     }
@@ -2463,7 +2490,6 @@ var HorrorEventSystem = class {
         pos.z - 6
       );
       ctx.audio.triggerDynamicSilence(4, distantPos);
-      ctx.hud.showWhisper("...the fluorescent hum just stopped.", 2.8);
       return;
     }
     const roll = Math.random();
@@ -2473,7 +2499,6 @@ var HorrorEventSystem = class {
         "radial-gradient(circle, rgba(160,220,210,0.20) 0%, rgba(4,10,9,0.65) 100%)",
         0.34
       );
-      ctx.hud.showWhisper("for a split second, the broken screen showed you from behind...", 3);
       ctx.onRareEvent();
     } else if (prop.kind === "mirror" && roll < 0.42 * intensityScale) {
       ctx.audio.playSpatial("ghost_whisper", pos, { volume: 0.72 });
@@ -2481,7 +2506,6 @@ var HorrorEventSystem = class {
         "radial-gradient(circle, rgba(210,235,240,0.22) 0%, rgba(6,8,10,0.62) 100%)",
         0.32
       );
-      ctx.hud.showWhisper("your reflection didn\u2019t swing when you did...", 3);
       ctx.onRareEvent();
     } else if (prop.kind === "telephone" && roll < 0.48 * intensityScale) {
       const wallPos = new THREE5.Vector3(
@@ -2492,11 +2516,9 @@ var HorrorEventSystem = class {
       setTimeout(() => {
         ctx.audio.playSpatial("horror_phone_ring", wallPos, { volume: 0.75, occluded: true });
       }, 450);
-      ctx.hud.showWhisper("another telephone is ringing inside the wall...", 3);
       ctx.onRareEvent();
     } else if (prop.kind === "fridge" && roll < 0.48 * intensityScale) {
       ctx.audio.playSpatial("horror_breath", pos, { volume: 0.8, refDistance: 2 });
-      ctx.hud.showWhisper("something cold exhaled from inside...", 3);
       ctx.onRareEvent();
     } else if ((prop.kind === "computer" || prop.kind === "lab_console") && roll < 0.42 * intensityScale) {
       const msg = CRYPTIC_TERMINAL_MESSAGES[Math.floor(Math.random() * CRYPTIC_TERMINAL_MESSAGES.length)];
@@ -2508,7 +2530,6 @@ var HorrorEventSystem = class {
         if (other.kind === "wall_clock") other.clockStopped = true;
       }
       ctx.audio.triggerDynamicSilence(2.8);
-      ctx.hud.showWhisper("every ticking sound stopped at once...", 2.8);
       ctx.onRareEvent();
     }
   }
@@ -2609,7 +2630,6 @@ var HorrorEventSystem = class {
       case "power_outage": {
         ctx.triggerPowerOutage(3.6 + Math.random() * 1.8);
         ctx.audio.play("observer_presence", 0.45, 0.06);
-        ctx.hud.showWhisper("the overhead ballasts cut out...", 2.6);
         ctx.onRareEvent();
         break;
       }
@@ -2901,6 +2921,9 @@ function getEscalatedRoomStory(entry) {
       10: "A grand hall filled with appliances and furniture. Smash every last piece to move on."
     };
     return normalDescriptions[entry.level] ?? entry.story;
+  }
+  if (entry.level === 99) {
+    return "The last ordinary room. Everything behind you feels strangely close.";
   }
   if (entry.level === 100) {
     return "An empty, distorted chamber. No noise. No shadows. Only what you brought with you.";
@@ -5319,16 +5342,31 @@ function generateRoomSpec(level, returnCount = 0, ledger, collectedLoreIds) {
         }
       });
     }
+    const allowBehindFurnitureClue = clamped >= 11 && entry.hiddenClue?.placement === "behind_furniture";
     entry.optionalKinds.forEach((k) => {
       if (!usedKinds.has(k)) {
         usedKinds.add(k);
-        const hidesClue = hasSeq && entry.hiddenClue?.placement === "behind_furniture" && entry.hiddenClue.behindPropKind === k;
+        const hidesClue = allowBehindFurnitureClue && entry.hiddenClue?.behindPropKind === k;
         toPlace.push({ kind: k, role: "optional", hidesClue });
       }
     });
-    if (hasSeq && entry.hiddenClue?.placement === "behind_furniture" && entry.hiddenClue.behindPropKind && !usedKinds.has(entry.hiddenClue.behindPropKind)) {
+    if (allowBehindFurnitureClue && entry.hiddenClue?.behindPropKind && !usedKinds.has(entry.hiddenClue.behindPropKind)) {
       usedKinds.add(entry.hiddenClue.behindPropKind);
       toPlace.push({ kind: entry.hiddenClue.behindPropKind, role: "optional", hidesClue: true });
+    }
+    if (clamped >= 41 && clamped < 100 && ledger && (clamped % 2 === 0 || returnCount > 0)) {
+      const priorRooms = ledger.getRoomsWithDestructionHistory(clamped - 1);
+      const sparedPool = [];
+      for (const r of priorRooms) {
+        for (const u of r.untouchedKinds) {
+          if (!usedKinds.has(u)) sparedPool.push(u);
+        }
+      }
+      if (sparedPool.length > 0) {
+        const echoKind = sparedPool[(clamped * 3 + returnCount) % sparedPool.length];
+        usedKinds.add(echoKind);
+        toPlace.push({ kind: echoKind, role: "optional" });
+      }
     }
   }
   const props = [];
@@ -5440,6 +5478,14 @@ function generateRoomSpec(level, returnCount = 0, ledger, collectedLoreIds) {
         role: item.role,
         sequenceIndex: item.seqIdx
       });
+    }
+  }
+  if (returnCount > 0 && clamped >= 15 && clamped < 100) {
+    const watchingKinds = /* @__PURE__ */ new Set(["chair", "armchair", "sofa", "crt_tv", "tv", "mirror", "lamp", "telephone", "radio"]);
+    for (const p of props) {
+      if (!p.hidesClueId && watchingKinds.has(p.kind)) {
+        p.rotY = Math.atan2(spawnX - p.x, spawnZ - p.z);
+      }
     }
   }
   const wallMessages = [];
@@ -5555,20 +5601,39 @@ function generateRoomSpec(level, returnCount = 0, ledger, collectedLoreIds) {
       if (showEerieMsg) {
         const realHistoryLine = clamped >= 21 && ledger ? ledger.buildRealHistoryWallLine(clamped, clamped * 7 + returnCount) : null;
         const msgText = realHistoryLine ?? pickAtmosphericWallMessage(clamped);
-        const wallChoices = ["west", "east", "south"];
+        const wallChoices = ["west", "east", "north"];
         const chosenWall = wallChoices[clamped % wallChoices.length];
         wallMessages.push({
           id: "atmospheric_msg",
           text: msgText,
           style: realHistoryLine ? "scratched" : "faded_paint",
           wall: chosenWall,
-          offsetAlongWall: (clamped % 5 - 2) * 0.12,
+          offsetAlongWall: chosenWall === "north" ? -0.35 : (clamped % 5 - 2) * 0.12,
           yPos: 1.66,
           isHidden: true,
           gazeBehavior: clamped % 4 === 0 ? "one_shot" : clamped % 3 === 0 ? "brief_flash" : "fade_in",
-          gazeAngleDeg: 28,
-          gazeDistance: 7.5,
+          gazeAngleDeg: clamped <= 25 ? 34 : 28,
+          gazeDistance: 8.2,
           label: "WALL MARKING"
+        });
+      }
+      if (entry.hiddenClue?.placement === "behind_furniture" && hiddenClueWallPos) {
+        const rawText = entry.hiddenClue.text.replace(/^[^\n]*:\n/, "").trim();
+        const isOldSequenceText = /^(1\.|JAM |IT LIED|BEHIND)/i.test(rawText) || /\n(1\.|2\.|3\.)/.test(rawText);
+        const clueText = isOldSequenceText ? pickAtmosphericWallMessage(clamped + 5) : rawText;
+        wallMessages.push({
+          id: "hidden_clue",
+          text: clueText,
+          style: "scratched",
+          wall: hiddenClueWallPos.wall,
+          offsetAlongWall: hiddenClueWallPos.offsetAlongWall,
+          yPos: 1.58,
+          isHidden: true,
+          hiddenBehindPropKind: entry.hiddenClue.behindPropKind,
+          gazeBehavior: "behind_furniture",
+          gazeAngleDeg: 38,
+          gazeDistance: 8,
+          label: "SCRATCHED BEHIND FURNITURE"
         });
       }
     }
@@ -5695,7 +5760,7 @@ function generateRoomSpec(level, returnCount = 0, ledger, collectedLoreIds) {
     }
   }
   const markingSeeds = [];
-  if (clamped >= 16 && clamped < 100 && clamped % 2 === 0) {
+  if (clamped >= 13 && clamped < 100 && (clamped % 2 === 0 || clamped === 13)) {
     markingSeeds.push(clamped * 3 + 1);
   }
   return {
@@ -6108,7 +6173,6 @@ var PunishmentSystem = class {
         cb.setCameraRollOverride(0);
         cb.setCameraFovOverride(null);
         cb.setControlLock(false);
-        cb.hud.showWhisper("the wall spat you back out. do not keep it waiting.", 3.8);
       }
       return;
     }
@@ -6147,14 +6211,12 @@ var PunishmentSystem = class {
       f.flickerTimer = 2.8;
     }
     cb.audio.triggerDynamicSilence(3);
-    cb.hud.showWhisper("the lights are flickering... something is pacing outside the walls.", 3.4);
   }
   enterIdleStage2(_room, cb) {
     this.idleStage = 2;
     this.idleStepCooldown = 0.4;
     cb.triggerPowerOutage(14);
     cb.audio.playElectricalShutdown();
-    cb.hud.showWhisper("the lights died. something is moving through the drywall...", 3.6);
   }
   enterIdleStage3(room, cb) {
     this.idleStage = 3;
@@ -6167,7 +6229,6 @@ var PunishmentSystem = class {
     this.pullTargetWallPos.set(wallX, 0, Math.max(-room.spec.depth * 0.35, Math.min(room.spec.depth * 0.35, pPos.z)));
     cb.setControlLock(true);
     cb.audio.playWallPullDistortion();
-    cb.hud.showBanner("THE ROOM DOES NOT WAIT", "SOMETHING GRABBED YOU", 2.8, true);
   }
 };
 
@@ -6312,12 +6373,13 @@ var Room100MemoryTrial = class {
   isCompleted() {
     return this.completed;
   }
-  evaluateAnswer(destroyedKind) {
+  evaluateAnswer(destroyedKind, weaponUsed) {
     const q = this.getCurrentQuestion();
     if (!q) {
       return { correct: true, trialCompleted: true, allCompleted: true, sourceLevel: null };
     }
-    if (destroyedKind === q.answerKind) {
+    const isCorrect = q.trialMode === "weapon" && q.answerWeapon ? weaponUsed === q.answerWeapon : destroyedKind === q.answerKind;
+    if (isCorrect) {
       this.currentIndex++;
       if (this.currentIndex >= this.questions.length) {
         this.completed = true;
@@ -6439,6 +6501,34 @@ WHAT DID YOU BREAK FIRST?`,
         sourceLevel: failed.level,
         isFallback: false
       });
+    }
+    const weaponRecRoom = rooms.find((r) => r.destroyed.length >= 1 && r.destroyed[0].weaponUsed);
+    if (weaponRecRoom && weaponRecRoom.destroyed[0].weaponUsed) {
+      const rec = weaponRecRoom.destroyed[0];
+      questions.push({
+        id: `trial_weapon_${weaponRecRoom.level}`,
+        promptText: `HOW DID YOU BREAK THE\n${PROP_CATALOG[rec.kind].shortName} IN ROOM ${weaponRecRoom.level}?\nBREAK THE MIRROR WITH IT.`,
+        answerKind: "mirror",
+        distractorKinds: [],
+        sourceLevel: weaponRecRoom.level,
+        isFallback: false,
+        trialMode: "weapon",
+        answerWeapon: rec.weaponUsed
+      });
+    } else {
+      const pref = ledger.getPreferredWeapon();
+      if (pref) {
+        questions.push({
+          id: "trial_weapon_pref",
+          promptText: "WHICH ONE DO YOU\nREACH FOR FIRST?\nBREAK THE MIRROR WITH IT.",
+          answerKind: "mirror",
+          distractorKinds: [],
+          sourceLevel: null,
+          isFallback: false,
+          trialMode: "weapon",
+          answerWeapon: pref
+        });
+      }
     }
     const fallbacks = [
       {
@@ -6744,7 +6834,7 @@ function buildRoom(spec, assets, world) {
     const tex = createWallMessageTexture(wm.text, wm.style, Boolean(wm.isReversed));
     disposableTex.push(tex);
     const behavior = wm.gazeBehavior ?? "fade_in";
-    const initialOpacity = behavior === "always_subtle" ? 0.55 : behavior === "stain_to_text" ? 0.14 : 0;
+    const initialOpacity = behavior === "always_subtle" ? 0.55 : behavior === "stain_to_text" ? 0.14 : behavior === "room_100_trial" || behavior === "behind_furniture" ? 0 : 0.06;
     const mat = trackMat(
       new THREE7.MeshBasicMaterial({
         map: tex,
@@ -7093,7 +7183,8 @@ function buildRoom(spec, assets, world) {
       flinchDir: new THREE7.Vector3(),
       basePos: wallAnchor.clone(),
       vanished: false,
-      soundCooldown: 2.5 + id % 3 * 1.5
+      soundCooldown: 2.5 + id % 3 * 1.5,
+      behaviorMode: (spec.level + id) % 3 === 0 ? "stare_still" : (spec.level + id) % 3 === 1 ? "blink_gone" : "classic_retreat"
     });
   }
   const dispose = () => {
@@ -7452,14 +7543,15 @@ var HudController = class {
     this.victoryOverlay.classList.remove("visible");
     this.hud.classList.add("visible");
   }
-  showVictory(totalSmashed, score, secretsFound, roomsRecorded) {
+  showVictory(totalSmashed, score, secretsFound, roomsRecorded, achievementsUnlocked = 0, preferredWeapon = null) {
     this.closeModals();
     this.hideBlackout();
     this.hidePunishmentCountdown();
     this.updateWallInspect(null);
     this.titleOverlay.classList.remove("visible");
     this.hud.classList.remove("visible");
-    this.victoryStats.innerHTML = `Room 100 fell silent. Every choice you made across the previous rooms was remembered\u2014and you remembered back. The final door swung open.<br><br><strong>${totalSmashed}</strong> Objects Broken &bull; <strong>${score.toLocaleString()}</strong> Score &bull; <strong>${roomsRecorded}</strong> Rooms Remembered &bull; <strong>${secretsFound}</strong> Finds`;
+    const weaponLine = preferredWeapon === "hammer" ? " &bull; Favorite: <strong>Sledgehammer</strong>" : preferredWeapon === "bat" ? " &bull; Favorite: <strong>Baseball Bat</strong>" : "";
+    this.victoryStats.innerHTML = `You walked back through Room 1. Every room before it still remembered.<br><br><strong>${totalSmashed}</strong> Broken &bull; <strong>${score.toLocaleString()}</strong> Score &bull; <strong>${roomsRecorded}</strong> Rooms Remembered &bull; <strong>${secretsFound}</strong> Finds &bull; <strong>${achievementsUnlocked}/${ACHIEVEMENTS.length}</strong> Milestones${weaponLine}`;
     this.victoryOverlay.classList.add("visible");
   }
   updateRoom(level, roomName, sectorName, hasPresence) {
@@ -7814,6 +7906,7 @@ var RoomSmashGame = class {
   // Room 100 Memory Trial & Blackout/Displacement state
   room100ResumeIndex = 0;
   room100NextTrialTimer = 0;
+  inEpilogue = false;
   blackoutActive = false;
   blackoutElapsed = 0;
   blackoutDuration = 5.4;
@@ -7995,7 +8088,6 @@ var RoomSmashGame = class {
     const def = ACHIEVEMENTS.find((a) => a.id === id);
     if (!def) return;
     this.unlockedAchievements.add(id);
-    this.hud.showToast("ACHIEVEMENT UNLOCKED", `${def.title} \u2014 ${def.description}`, 4.2);
     void writeSaveData(this.buildSaveData());
   }
   bindEvents() {
@@ -8136,6 +8228,7 @@ var RoomSmashGame = class {
     this.lastCheckpoint = 1;
     this.roomDeaths = {};
     this.room100ResumeIndex = 0;
+    this.inEpilogue = false;
     this.ledger.resetForNewRun();
     this.saveData = this.buildSaveData();
     void writeSaveData(this.saveData);
@@ -8189,6 +8282,7 @@ var RoomSmashGame = class {
     this.horrorEvents.resetForRoom(targetLevel);
     this.powerOutageTimer = 0;
     this.room100NextTrialTimer = 0;
+    this.inEpilogue = false;
     this.controlLocked = false;
     this.cameraRollOverride = 0;
     this.cameraFovOverride = null;
@@ -8219,7 +8313,7 @@ var RoomSmashGame = class {
     this.dirLight.intensity = spec.theme.lightIntensity;
     this.scene.fog = new THREE9.FogExp2(spec.theme.fogColor, spec.theme.fogDensity);
     this.scene.background = new THREE9.Color(spec.theme.fogColor);
-    this.audio.setSectorAtmosphere(spec.theme, spec.roomCue);
+    this.audio.setSectorAtmosphere(spec.theme, spec.roomCue, targetLevel);
     this.playerPos.set(0, 0, spec.depth * 0.5 - 1.55);
     this.playerVelY = 0;
     this.isGrounded = true;
@@ -8286,6 +8380,11 @@ var RoomSmashGame = class {
       this.triggerRoomClearFinale();
       return;
     }
+    if (q.trialMode === "weapon") {
+      spawnRoom100TrialSet(this.currentRoom, ["mirror"], q.promptText, this.assets, this.world);
+      this.syncHudCounts();
+      return;
+    }
     const candidates = [q.answerKind, ...q.distractorKinds];
     for (let i = candidates.length - 1; i > 0; i--) {
       const j = (this.room100Trial.getCurrentIndex() * 7 + i * 13 + (q.sourceLevel ?? 5)) % (i + 1);
@@ -8295,6 +8394,75 @@ var RoomSmashGame = class {
     }
     spawnRoom100TrialSet(this.currentRoom, candidates, q.promptText, this.assets, this.world);
     this.syncHudCounts();
+  }
+  loadEpilogueRoom1() {
+    this.inEpilogue = true;
+    this.level = 100;
+    this.destruction.clearAll();
+    if (this.currentRoom) {
+      this.scene.remove(this.currentRoom.group);
+      this.currentRoom.dispose();
+      this.currentRoom = null;
+    }
+    const r1History = this.ledger.getRoomEntry(1);
+    const brokenKinds = /* @__PURE__ */ new Set(r1History?.destroyed.map((d) => d.kind) ?? []);
+    const spec = generateRoomSpec(1, 0, this.ledger, this.collectedLoreIds);
+    spec.roomName = "THE WELCOME HALL";
+    spec.props = r1History ? spec.props.filter((p) => !brokenKinds.has(p.kind)) : [];
+    spec.spookies = [];
+    spec.collectible = null;
+    spec.wallMessages = [];
+    if (r1History && r1History.destroyed.length > 0) {
+      const first = r1History.destroyed[0];
+      spec.wallMessages.push({
+        id: "epilogue_first",
+        text: `FIRST: ${PROP_CATALOG[first.kind].shortName}.`,
+        style: "faded_paint",
+        wall: "north",
+        offsetAlongWall: -0.35,
+        yPos: 1.72,
+        isHidden: true,
+        gazeBehavior: "always_subtle",
+        gazeAngleDeg: 55,
+        gazeDistance: 14,
+        label: "FAINT PAINT"
+      });
+    }
+    const room = buildRoom(spec, this.assets, this.world);
+    room.doorOpening = true;
+    room.doorOpenProgress = 1;
+    room.doorPivot.rotation.y = Math.PI * 0.62;
+    room.doorStatusMat.color.setHex(15262386);
+    room.doorStatusMat.emissive.setHex(13945990);
+    room.doorLight.color.setHex(15920324);
+    room.doorLight.intensity = 2.6;
+    const col = this.world.colliders.get(room.doorColliderHandle);
+    if (col) col.setEnabled(false);
+    this.currentRoom = room;
+    this.scene.add(room.group);
+    this.hemiLight.color.setHex(spec.theme.ambientColor);
+    this.hemiLight.groundColor.setHex(spec.theme.groundAmbientColor);
+    this.hemiLight.intensity = spec.theme.ambientIntensity * 1.15;
+    this.dirLight.color.setHex(spec.theme.lightColor);
+    this.dirLight.intensity = spec.theme.lightIntensity * 1.08;
+    this.scene.fog = new THREE9.FogExp2(spec.theme.fogColor, 0.01);
+    this.scene.background = new THREE9.Color(spec.theme.fogColor);
+    this.audio.setRoom100Silent(false);
+    this.audio.setBgmMode("silent");
+    this.audio.setSectorAtmosphere(spec.theme, "distant_hum", 1);
+    this.playerPos.set(0, 0, spec.depth * 0.5 - 1.55);
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.yaw = 0;
+    this.pitch = -0.02;
+    this.roomTransitionLock = 0.6;
+    this.controlLocked = false;
+    this.cameraRollOverride = 0;
+    this.cameraFovOverride = null;
+    this.hud.hidePunishmentCountdown();
+    this.hud.updateWallInspect(null);
+    this.hud.updateRoom(1, "THE WELCOME HALL", spec.theme.sectorCode, false);
+    this.hud.updateCounts("free_smash", 0, spec.props.length, true, this.totalSmashed, this.score);
   }
   selectWeapon(weapon) {
     if (!this.weaponVM) return;
@@ -8504,14 +8672,13 @@ var RoomSmashGame = class {
           clue.revealed = true;
           clue.gazeBehavior = "fade_in";
           clue.mesh.visible = true;
-          this.audio.playSpatial("lore_pickup", hitPoint, { volume: 0.85 });
-          this.hud.showWhisper("something is scratched into the wall behind it...", 3.2);
+          this.audio.playSpatial("lore_pickup", hitPoint, { volume: 0.75 });
           this.secretsFound++;
           this.unlockAchievement("secret_finder");
         }
       }
-      if (this.level === 100) {
-        const res = this.room100Trial.evaluateAnswer(prop.kind);
+      if (this.level === 100 && !this.inEpilogue) {
+        const res = this.room100Trial.evaluateAnswer(prop.kind, weaponId);
         if (res.correct) {
           this.audio.playMemoryTrialReact(true);
           this.room100ResumeIndex = this.room100Trial.getCurrentIndex();
@@ -8979,7 +9146,7 @@ var RoomSmashGame = class {
         } else if (wm.gazeBehavior === "always_subtle") {
           targetOpacity = 0.55;
         } else {
-          targetOpacity = 0;
+          targetOpacity = wm.gazeBehavior === "behind_furniture" ? 0 : 0.06;
           if (wm.gazeBehavior === "brief_flash") {
             wm.seenDuration = 0;
           }
@@ -9286,16 +9453,23 @@ var RoomSmashGame = class {
         const lookDot = toObs.dot(this.tmpDir);
         if (dist2 < 4.4 || lookDot > 0.9 && dist2 < 15) {
           s.lookExposure += dt;
-          if (dist2 < 4.4 || s.lookExposure > 0.55) {
+          const threshold = s.behaviorMode === "stare_still" ? 2.4 : s.behaviorMode === "blink_gone" ? 0.32 : 0.65;
+          if (dist2 < 4.4 || s.lookExposure > threshold) {
             s.vanished = true;
             s.root.visible = false;
             s.rimLight.intensity = 0;
-            this.destruction.spawnShadowDissolve(s.root.position, true);
-            this.audio.playSpatial("observer_presence", s.root.position, { volume: 0.75 });
-            this.hud.showWhisper("the tall figure by the doorway is gone...", 3.2);
+            if (s.behaviorMode === "classic_retreat") {
+              this.destruction.spawnShadowDissolve(s.root.position, true);
+              this.audio.playSpatial("observer_presence", s.root.position, { volume: 0.62 });
+            }
             this.unlockAchievement("observer_seen");
           }
         } else {
+          if (s.behaviorMode === "blink_gone" && s.lookExposure > 0.08) {
+            s.vanished = true;
+            s.root.visible = false;
+            s.rimLight.intensity = 0;
+          }
           s.lookExposure = Math.max(0, s.lookExposure - dt * 1.5);
         }
         continue;
@@ -9380,24 +9554,41 @@ var RoomSmashGame = class {
           const lookDot = toEntity.dot(this.tmpDir);
           if (lookDot > 0.855) {
             s.lookExposure += dt;
-            if (s.lookExposure >= 0.16) {
+            const threshold = s.behaviorMode === "stare_still" ? 2.2 : s.behaviorMode === "blink_gone" ? 0.24 : 0.18;
+            if (s.lookExposure >= threshold) {
+              if (s.behaviorMode === "blink_gone") {
+                s.lurkState = "dormant";
+                s.vanished = true;
+                s.stateTimer = 0;
+                s.root.visible = false;
+                s.rimLight.intensity = 0;
+                continue;
+              }
               s.lurkState = "retreating";
-              this.destruction.spawnShadowDissolve(s.root.position, s.kind === "ghost");
-              this.audio.playSpatial(
-                s.kind === "ghost" ? "ghost_whisper" : "spooky_sting",
-                s.root.position,
-                { volume: 0.62 }
-              );
-              this.audio.playSpatial("spooky_poof", s.root.position, { volume: 0.4 });
-              this.triggerShake(0.014, 0.15);
-              this.hud.flashScreen(
-                "radial-gradient(circle, rgba(20,24,20,0.06) 20%, rgba(5,6,4,0.58) 100%)",
-                0.35
-              );
-              this.whisperCounter++;
-              this.hud.showWhisper(pickWhisper(this.whisperCounter + this.level), 2.8);
+              if (s.behaviorMode === "classic_retreat") {
+                this.destruction.spawnShadowDissolve(s.root.position, s.kind === "ghost");
+                this.audio.playSpatial(
+                  s.kind === "ghost" ? "ghost_whisper" : "spooky_sting",
+                  s.root.position,
+                  { volume: 0.55 }
+                );
+                this.audio.playSpatial("spooky_poof", s.root.position, { volume: 0.28 });
+                this.triggerShake(0.012, 0.12);
+                this.hud.flashScreen(
+                  "radial-gradient(circle, rgba(20,24,20,0.04) 20%, rgba(5,6,4,0.42) 100%)",
+                  0.26
+                );
+              }
             }
           } else {
+            if (s.behaviorMode === "blink_gone" && s.lookExposure > 0.06) {
+              s.lurkState = "dormant";
+              s.vanished = true;
+              s.stateTimer = 0;
+              s.root.visible = false;
+              s.rimLight.intensity = 0;
+              continue;
+            }
             s.lookExposure = Math.max(0, s.lookExposure - dt * 2);
           }
         }
@@ -9456,6 +9647,13 @@ var RoomSmashGame = class {
     if (!this.currentRoom || !this.currentRoom.doorOpening || this.roomTransitionLock > 0) return;
     if (this.playerPos.z < this.currentRoom.exitZ && Math.abs(this.playerPos.x) < 0.95) {
       if (this.level >= 100) {
+        if (!this.inEpilogue) {
+          this.room100ResumeIndex = 0;
+          this.ledger.setDisplacementState(null);
+          this.loadEpilogueRoom1();
+          return;
+        }
+        this.inEpilogue = false;
         this.screen = "victory";
         this.room100ResumeIndex = 0;
         this.ledger.setDisplacementState(null);
@@ -9469,7 +9667,9 @@ var RoomSmashGame = class {
           this.totalSmashed,
           this.score,
           this.secretsFound,
-          this.ledger.getRoomsWithDestructionHistory(99).length
+          this.ledger.getRoomsWithDestructionHistory(99).length,
+          this.unlockedAchievements.size,
+          this.ledger.getPreferredWeapon()
         );
         return;
       }
@@ -9591,12 +9791,13 @@ var RoomSmashGame = class {
       },
       smashNext() {
         if (!self.currentRoom) return false;
-        if (self.level === 100) {
+        if (self.level === 100 && !self.inEpilogue) {
           const q = self.room100Trial.getCurrentQuestion();
           if (q) {
             const prop = self.currentRoom.props.find((p) => !p.destroyed && p.kind === q.answerKind);
             if (prop) {
-              self.damageProp(prop, prop.hp + 5, new THREE9.Vector3(0, 0.2, -1).normalize(), 12, true);
+              const useHeavy = q.trialMode === "weapon" ? q.answerWeapon === "hammer" : true;
+              self.damageProp(prop, prop.hp + 5, new THREE9.Vector3(0, 0.2, -1).normalize(), 12, useHeavy);
               return true;
             }
           }
@@ -9624,7 +9825,7 @@ var RoomSmashGame = class {
         if (!self.currentRoom) return;
         let guard = 24;
         while (guard-- > 0 && handle.smashNext()) {
-          if (self.level === 100 && self.room100NextTrialTimer > 0) {
+          if (self.level === 100 && !self.inEpilogue && self.room100NextTrialTimer > 0) {
             self.room100NextTrialTimer = 0;
             self.spawnCurrentRoom100Trial();
           }
@@ -9632,8 +9833,17 @@ var RoomSmashGame = class {
       },
       triggerWrongSequence() {
         if (!self.currentRoom) return false;
-        if (self.level === 100) {
+        if (self.level === 100 && !self.inEpilogue) {
           const q = self.room100Trial.getCurrentQuestion();
+          if (q?.trialMode === "weapon") {
+            const prop = self.currentRoom.props.find((p) => !p.destroyed && p.kind === q.answerKind);
+            if (prop) {
+              const wrongHeavy = q.answerWeapon !== "hammer";
+              self.damageProp(prop, prop.hp + 5, new THREE9.Vector3(0, 0.2, -1).normalize(), 12, wrongHeavy);
+              return true;
+            }
+            return false;
+          }
           const wrong = self.currentRoom.props.find((p) => !p.destroyed && p.kind !== q?.answerKind);
           if (wrong) {
             self.damageProp(wrong, wrong.hp + 5, new THREE9.Vector3(0, 0.2, -1).normalize(), 12, true);

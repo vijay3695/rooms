@@ -89,6 +89,7 @@ export interface SpookyEntity {
   basePos: THREE.Vector3;
   vanished: boolean;
   soundCooldown: number;
+  behaviorMode: 'blink_gone' | 'stare_still' | 'classic_retreat';
 }
 
 export interface RoomCollectible {
@@ -464,7 +465,13 @@ export function buildRoom(
     disposableTex.push(tex);
     const behavior = wm.gazeBehavior ?? 'fade_in';
     const initialOpacity =
-      behavior === 'always_subtle' ? 0.55 : behavior === 'stain_to_text' ? 0.14 : 0.0;
+      behavior === 'always_subtle'
+        ? 0.55
+        : behavior === 'stain_to_text'
+          ? 0.14
+          : behavior === 'room_100_trial' || behavior === 'behind_furniture'
+            ? 0.0
+            : 0.06;
     const mat = trackMat(
       new THREE.MeshBasicMaterial({
         map: tex,
@@ -866,6 +873,12 @@ export function buildRoom(
       basePos: wallAnchor.clone(),
       vanished: false,
       soundCooldown: 2.5 + (id % 3) * 1.5,
+      behaviorMode:
+        (spec.level + id) % 3 === 0
+          ? 'stare_still'
+          : (spec.level + id) % 3 === 1
+            ? 'blink_gone'
+            : 'classic_retreat',
     });
   }
 
