@@ -35,6 +35,7 @@ export interface DisplacementState {
   visitedDisplacementRooms: number[];
   reason: 'random_displacement' | 'room100_memory_fail';
   targetHistoryLevel?: number;
+  room100ResumeIndex?: number;
 }
 
 export interface PlayerHistoryLedgerData {
@@ -154,6 +155,10 @@ function sanitizeLedger(raw: unknown): PlayerHistoryLedgerData {
           ds.reason === 'room100_memory_fail' ? 'room100_memory_fail' : 'random_displacement',
         targetHistoryLevel:
           typeof ds.targetHistoryLevel === 'number' ? Math.floor(ds.targetHistoryLevel) : undefined,
+        room100ResumeIndex:
+          typeof ds.room100ResumeIndex === 'number' && Number.isFinite(ds.room100ResumeIndex)
+            ? Math.max(0, Math.floor(ds.room100ResumeIndex))
+            : undefined,
       };
     }
   }

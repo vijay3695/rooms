@@ -1818,7 +1818,8 @@ function sanitizeLedger(raw) {
         remainingRooms: Math.max(1, Math.min(5, Math.floor(ds.remainingRooms))),
         visitedDisplacementRooms: Array.isArray(ds.visitedDisplacementRooms) ? ds.visitedDisplacementRooms.filter((n) => typeof n === "number") : [],
         reason: ds.reason === "room100_memory_fail" ? "room100_memory_fail" : "random_displacement",
-        targetHistoryLevel: typeof ds.targetHistoryLevel === "number" ? Math.floor(ds.targetHistoryLevel) : void 0
+        targetHistoryLevel: typeof ds.targetHistoryLevel === "number" ? Math.floor(ds.targetHistoryLevel) : void 0,
+        room100ResumeIndex: typeof ds.room100ResumeIndex === "number" && Number.isFinite(ds.room100ResumeIndex) ? Math.max(0, Math.floor(ds.room100ResumeIndex)) : void 0
       };
     }
   }
@@ -2900,6 +2901,9 @@ function getEscalatedRoomStory(entry) {
       10: "A grand hall filled with appliances and furniture. Smash every last piece to move on."
     };
     return normalDescriptions[entry.level] ?? entry.story;
+  }
+  if (entry.level === 100) {
+    return "An empty, distorted chamber. No noise. No shadows. Only what you brought with you.";
   }
   return entry.story;
 }
@@ -5261,7 +5265,7 @@ function buildLayoutGeometry(layout, level, rng) {
     hasPillars
   };
 }
-function generateRoomSpec(level, returnCount = 0, ledger) {
+function generateRoomSpec(level, returnCount = 0, ledger, collectedLoreIds) {
   const clamped = Math.max(1, Math.min(100, Math.floor(level)));
   const entry = getRoomCatalogEntry(clamped);
   const phase = getEscalationPhase(clamped);
@@ -5362,25 +5366,32 @@ function generateRoomSpec(level, returnCount = 0, ledger) {
     const radius = Math.max(meta.halfExtents[0], meta.halfExtents[2]) + 0.12;
     let placed = false;
     if (item.hidesClue) {
-      const targetX = halfW - radius - 0.18;
-      for (const zTry of [1.2, -1.6, 2.4, -2.6, 0.2]) {
-        if (isValidSpot(targetX, zTry, radius, false)) {
-          props.push({
-            kind: item.kind,
-            x: Math.round(targetX * 100) / 100,
-            z: Math.round(zTry * 100) / 100,
-            rotY: -Math.PI * 0.5,
-            hp: meta.baseHp + (meta.baseHp >= 2 ? hpBonus : 0),
-            role: item.role,
-            sequenceIndex: item.seqIdx,
-            hidesClueId: "hidden_clue"
-          });
-          hiddenClueWallPos = {
-            wall: "east",
-            offsetAlongWall: Math.max(-0.42, Math.min(0.42, zTry / Math.max(1, depth)))
-          };
-          placed = true;
-          break;
+      const wallCandidates = [
+        { wall: "east", x: halfW - radius - 0.28, rotY: -Math.PI * 0.5 },
+        { wall: "west", x: -halfW + radius + 0.28, rotY: Math.PI * 0.5 }
+      ];
+      const usableSpan = Math.max(1, depth - 3.2);
+      for (const wc of wallCandidates) {
+        if (placed) break;
+        for (const zTry of [1.2, -1.6, 2.4, -2.6, 0.2]) {
+          if (isValidSpot(wc.x, zTry, radius, false)) {
+            props.push({
+              kind: item.kind,
+              x: Math.round(wc.x * 100) / 100,
+              z: Math.round(zTry * 100) / 100,
+              rotY: wc.rotY,
+              hp: meta.baseHp + (meta.baseHp >= 2 ? hpBonus : 0),
+              role: item.role,
+              sequenceIndex: item.seqIdx,
+              hidesClueId: "hidden_clue"
+            });
+            hiddenClueWallPos = {
+              wall: wc.wall,
+              offsetAlongWall: Math.max(-0.5, Math.min(0.5, zTry / usableSpan))
+            };
+            placed = true;
+            break;
+          }
         }
       }
     }
@@ -5410,7 +5421,7 @@ function generateRoomSpec(level, returnCount = 0, ledger) {
             hp: meta.baseHp + (meta.baseHp >= 2 ? hpBonus : 0),
             role: item.role,
             sequenceIndex: item.seqIdx,
-            hidesClueId: item.hidesClue ? "hidden_clue" : void 0
+            hidesClueId: item.hidesClue && hiddenClueWallPos ? "hidden_clue" : void 0
           });
           placed = true;
           break;
@@ -5460,7 +5471,7 @@ function generateRoomSpec(level, returnCount = 0, ledger) {
         clamped,
         isDeceptive
       );
-      const primaryBehaviors = ["fade_in", "stain_to_text", "fade_in"];
+      const primaryBehaviors = ["fade_in", "stain_to_text", "flicker_reveal", "fade_in"];
       wallMessages.push({
         id: "primary_msg",
         text: primaryText,
@@ -5585,28 +5596,30 @@ function generateRoomSpec(level, returnCount = 0, ledger) {
   const colIdx = collectibleLevels.indexOf(clamped);
   if (colIdx !== -1 && colIdx < COLLECTIBLE_LORE_POOL.length) {
     const frag = COLLECTIBLE_LORE_POOL[colIdx];
-    const wardrobe = props.find((p) => p.kind === "wardrobe" && !p.hidesClueId);
-    if (wardrobe) {
-      wardrobe.hidesSecret = true;
-      collectible = {
-        id: frag.id,
-        kind: frag.kind || "document",
-        title: frag.header,
-        body: frag.body,
-        x: wardrobe.x,
-        z: wardrobe.z,
-        hiddenBehindWardrobe: true
-      };
-    } else {
-      const side = rng() < 0.5 ? -1 : 1;
-      collectible = {
-        id: frag.id,
-        kind: frag.kind || "document",
-        title: frag.header,
-        body: frag.body,
-        x: Math.round(side * (halfW - 1.15) * 100) / 100,
-        z: Math.round((-halfD * 0.3 + rng() * halfD * 0.45) * 100) / 100
-      };
+    if (!collectedLoreIds?.has(frag.id)) {
+      const wardrobe = props.find((p) => p.kind === "wardrobe" && !p.hidesClueId);
+      if (wardrobe) {
+        wardrobe.hidesSecret = true;
+        collectible = {
+          id: frag.id,
+          kind: frag.kind || "document",
+          title: frag.header,
+          body: frag.body,
+          x: wardrobe.x,
+          z: wardrobe.z,
+          hiddenBehindWardrobe: true
+        };
+      } else {
+        const side = rng() < 0.5 ? -1 : 1;
+        collectible = {
+          id: frag.id,
+          kind: frag.kind || "document",
+          title: frag.header,
+          body: frag.body,
+          x: Math.round(side * (halfW - 1.15) * 100) / 100,
+          z: Math.round((-halfD * 0.3 + rng() * halfD * 0.45) * 100) / 100
+        };
+      }
     }
   }
   const spookies = [];
@@ -7927,22 +7940,24 @@ var RoomSmashGame = class {
     this.weaponVM = new WeaponViewModel(this.assets);
     this.camera.add(this.weaponVM.root);
     this.ready = true;
-    loadSaveData().then((saved) => {
-      this.saveData = saved;
-      this.highestLevel = saved.highestLevel;
-      this.lastCheckpoint = saved.lastCheckpoint;
-      this.roomsCleared = saved.roomsCleared;
-      this.secretsFound = saved.secretsFound;
-      this.rareEventsSeen = saved.rareEventsSeen;
-      this.totalDeaths = saved.totalDeaths;
-      this.roomDeaths = { ...saved.roomDeaths };
-      this.collectedLoreIds = new Set(saved.collectedLoreIds);
-      this.unlockedAchievements = new Set(saved.achievements);
-      this.audio.applySettings(saved.audioSettings);
-      this.hud.syncAudioSettingsUI(saved.audioSettings);
-      this.hud.setContinueLevel(saved.currentLevel);
-    });
-    void this.ledger.load();
+    const [saved] = await Promise.all([loadSaveData(), this.ledger.load()]);
+    this.saveData = saved;
+    this.highestLevel = saved.highestLevel;
+    this.lastCheckpoint = saved.lastCheckpoint;
+    this.roomsCleared = saved.roomsCleared;
+    this.secretsFound = saved.secretsFound;
+    this.rareEventsSeen = saved.rareEventsSeen;
+    this.totalDeaths = saved.totalDeaths;
+    this.roomDeaths = { ...saved.roomDeaths };
+    this.collectedLoreIds = new Set(saved.collectedLoreIds);
+    this.unlockedAchievements = new Set(saved.achievements);
+    this.audio.applySettings(saved.audioSettings);
+    this.hud.syncAudioSettingsUI(saved.audioSettings);
+    const activeDisp = this.ledger.getDisplacementState();
+    if (typeof activeDisp?.room100ResumeIndex === "number") {
+      this.room100ResumeIndex = activeDisp.room100ResumeIndex;
+    }
+    this.hud.setContinueLevel(activeDisp ? activeDisp.interruptedLevel : saved.currentLevel);
     registerAutoSave(() => {
       void this.ledger.persist();
       return this.buildSaveData();
@@ -7990,25 +8005,26 @@ var RoomSmashGame = class {
     });
     this.hud.btnPlay.addEventListener("click", () => {
       this.audio.unlock();
-      this.score = 0;
-      this.totalSmashed = 0;
-      this.room100ResumeIndex = 0;
-      this.ledger.resetForNewRun();
-      this.startPlaying(1);
+      this.startNewRun();
     });
     this.hud.btnContinue.addEventListener("click", () => {
       this.audio.unlock();
       this.score = this.saveData.score;
       this.totalSmashed = this.saveData.totalSmashed;
-      this.startPlaying(this.saveData.currentLevel);
+      const disp = this.ledger.getDisplacementState();
+      if (disp) {
+        if (typeof disp.room100ResumeIndex === "number") {
+          this.room100ResumeIndex = disp.room100ResumeIndex;
+        }
+        const dispTarget = disp.visitedDisplacementRooms[disp.visitedDisplacementRooms.length - 1] ?? Math.max(1, disp.interruptedLevel - 1);
+        this.startPlaying(dispTarget);
+      } else {
+        this.startPlaying(this.saveData.currentLevel);
+      }
     });
     this.hud.btnRestart.addEventListener("click", () => {
       this.audio.unlock();
-      this.score = 0;
-      this.totalSmashed = 0;
-      this.room100ResumeIndex = 0;
-      this.ledger.resetForNewRun();
-      this.startPlaying(1);
+      this.startNewRun();
     });
     this.hud.btnMute.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -8079,7 +8095,7 @@ var RoomSmashGame = class {
       if (this.screen !== "playing" || this.paused) {
         if (this.screen === "title" && (e.code === "Enter" || e.code === "Space")) {
           this.audio.unlock();
-          this.startPlaying(1);
+          this.startNewRun();
         }
         return;
       }
@@ -8112,6 +8128,18 @@ var RoomSmashGame = class {
     const sens = 24e-4;
     this.yaw -= dx * sens;
     this.pitch = Math.max(-1.35, Math.min(1.25, this.pitch - dy * sens));
+  }
+  startNewRun() {
+    this.score = 0;
+    this.totalSmashed = 0;
+    this.roomsCleared = 0;
+    this.lastCheckpoint = 1;
+    this.roomDeaths = {};
+    this.room100ResumeIndex = 0;
+    this.ledger.resetForNewRun();
+    this.saveData = this.buildSaveData();
+    void writeSaveData(this.saveData);
+    this.startPlaying(1);
   }
   startPlaying(startLevel) {
     if (!this.ready) {
@@ -8152,7 +8180,7 @@ var RoomSmashGame = class {
     }
     const disp = this.ledger.getDisplacementState();
     const returnCount = (this.roomDeaths[String(targetLevel)] ?? 0) + (disp ? 1 : 0);
-    const spec = generateRoomSpec(targetLevel, returnCount, this.ledger);
+    const spec = generateRoomSpec(targetLevel, returnCount, this.ledger, this.collectedLoreIds);
     const room = buildRoom(spec, this.assets, this.world);
     this.currentRoom = room;
     this.scene.add(room.group);
@@ -8226,11 +8254,7 @@ var RoomSmashGame = class {
           );
         }
       } else if (returnCount > 0) {
-        if (disp) {
-          this.hud.showBanner(`ROOM ${targetLevel}`, spec.roomName, 2.2, true);
-        } else {
-          this.hud.showBanner(`ROOM ${targetLevel}`, spec.roomName, 2.2, true);
-        }
+        this.hud.showBanner(`ROOM ${targetLevel}`, spec.roomName, 2.2, true);
       } else {
         const lore = getLoreForLevel(targetLevel);
         if (lore) {
@@ -8246,6 +8270,13 @@ var RoomSmashGame = class {
           );
         }
       }
+      const savedLevel = disp ? disp.interruptedLevel : this.level;
+      this.saveData = {
+        ...this.buildSaveData(),
+        currentLevel: savedLevel,
+        lastCheckpoint: disp ? this.lastCheckpoint : savedLevel
+      };
+      void writeSaveData(this.saveData);
     }
   }
   spawnCurrentRoom100Trial() {
@@ -8583,7 +8614,8 @@ var RoomSmashGame = class {
       remainingRooms,
       visitedDisplacementRooms: [destination],
       reason,
-      targetHistoryLevel: explicitTargetLevel
+      targetHistoryLevel: explicitTargetLevel,
+      room100ResumeIndex: reason === "room100_memory_fail" ? this.room100ResumeIndex : void 0
     };
     this.ledger.setDisplacementState(state);
     this.blackoutActive = true;
@@ -8630,8 +8662,15 @@ var RoomSmashGame = class {
         const key = String(this.level);
         this.roomDeaths[key] = (this.roomDeaths[key] ?? 0) + 1;
         this.unlockAchievement("room_remembers");
-        void writeSaveData(this.buildSaveData());
-        this.loadRoom(this.lastCheckpoint, true);
+        const activeDisp = this.ledger.getDisplacementState();
+        this.saveData = {
+          ...this.buildSaveData(),
+          currentLevel: activeDisp ? activeDisp.interruptedLevel : this.level,
+          lastCheckpoint: activeDisp ? this.lastCheckpoint : this.level
+        };
+        void writeSaveData(this.saveData);
+        const respawnLevel = activeDisp ? this.level : this.lastCheckpoint;
+        this.loadRoom(respawnLevel, true);
       },
       getPlayerPos: () => this.playerPos,
       setPlayerPos: (x, y, z) => {
@@ -8888,12 +8927,19 @@ var RoomSmashGame = class {
     }
     this.camera.getWorldDirection(this.tmpDir);
     let anyGazingAtHidden = false;
+    const isLightFlickering = this.powerOutageTimer > 0 || this.currentRoom.fixtures.some((f) => f.flickerTimer > 0);
     for (const wm of this.currentRoom.wallMessages) {
       const mat = wm.mesh.material;
       if (!wm.revealed || wm.consumed) {
         wm.currentOpacity = Math.max(0, wm.currentOpacity - dt * 3);
         mat.opacity = wm.currentOpacity;
         wm.mesh.visible = wm.currentOpacity > 0.015;
+        continue;
+      }
+      if (wm.id === "screen_clue") {
+        wm.currentOpacity = 1;
+        mat.opacity = 1;
+        wm.mesh.visible = true;
         continue;
       }
       if (wm.gazeBehavior === "room_100_trial") {
@@ -8915,6 +8961,9 @@ var RoomSmashGame = class {
         wm.seenDuration += dt;
         if (wm.gazeBehavior === "brief_flash" && wm.seenDuration > 2.4) {
           targetOpacity = 0;
+        } else if (wm.gazeBehavior === "flicker_reveal") {
+          targetOpacity = isLightFlickering ? 0.92 : 0.24;
+          if (isLightFlickering) anyGazingAtHidden = true;
         } else {
           targetOpacity = 0.9;
           if (wm.gazeBehavior !== "always_subtle") {
@@ -9408,7 +9457,10 @@ var RoomSmashGame = class {
     if (this.playerPos.z < this.currentRoom.exitZ && Math.abs(this.playerPos.x) < 0.95) {
       if (this.level >= 100) {
         this.screen = "victory";
+        this.room100ResumeIndex = 0;
         this.ledger.setDisplacementState(null);
+        this.saveData = this.buildSaveData();
+        void writeSaveData(this.saveData);
         if (document.pointerLockElement === this.canvas) {
           document.exitPointerLock?.();
         }
