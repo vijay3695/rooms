@@ -1,0 +1,915 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="pillowfort:mobile-ready">
+  <title>Room Smash 100</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+      "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+    }
+  }
+  </script>
+  <script src="https://www.gstatic.com/pillowfort/touch-gamepad/v1.js" crossorigin="anonymous"></script>
+  <style>
+    @font-face {
+      font-family: 'Chakra Petch';
+      src: url('assets/fonts/ChakraPetch-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Chakra Petch';
+      src: url('assets/fonts/ChakraPetch-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #0d0e09;
+      font-family: 'Chakra Petch', sans-serif;
+      color: #e6e1cc;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      outline: none;
+    }
+
+    #vignette {
+      --vignette-alpha: 0.44;
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 6;
+      background:
+        radial-gradient(ellipse at center, transparent 48%, rgba(8, 9, 5, var(--vignette-alpha)) 100%),
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.0) 0px,
+          rgba(0, 0, 0, 0.0) 2px,
+          rgba(0, 0, 0, 0.05) 3px
+        );
+      transition: background 0.6s ease;
+    }
+
+    #ui-root {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+
+    #hud {
+      display: none;
+      position: absolute;
+      inset: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+    #hud.visible { display: block; }
+
+    .hud-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .hud-plate {
+      background: rgba(14, 15, 10, 0.86);
+      border: 1px solid rgba(202, 194, 114, 0.42);
+      border-left: 4px solid #c9c069;
+      padding: 8px 14px;
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.65);
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+    }
+
+    .hud-room-row {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    #hud-room {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #f0ecd6;
+    }
+
+    #hud-theme {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #c2ba68;
+    }
+    #hud-theme.spooky { color: #9ec4b8; }
+    #hud-theme.boss { color: #e86b58; }
+
+    .hud-right-group {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .hud-counter-plate {
+      background: rgba(14, 15, 10, 0.86);
+      border: 1px solid rgba(202, 194, 114, 0.30);
+      border-right: 4px solid #c4543d;
+      padding: 8px 14px;
+      text-align: right;
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.65);
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+      min-width: 124px;
+    }
+    .hud-counter-plate.cleared { border-right-color: #5bc979; }
+
+    #hud-remaining {
+      font-size: 19px;
+      font-weight: 700;
+      color: #e2d88f;
+      line-height: 1.15;
+    }
+    .hud-counter-plate.cleared #hud-remaining { color: #7ee39a; }
+
+    #hud-score {
+      font-size: 12px;
+      color: #b4b09b;
+      letter-spacing: 0.08em;
+      margin-top: 2px;
+    }
+
+    .hud-icon-btn {
+      pointer-events: auto;
+      background: rgba(14, 15, 10, 0.86);
+      border: 1px solid rgba(202, 194, 114, 0.45);
+      color: #e6e1cc;
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 11px;
+      min-width: 44px;
+      min-height: 44px;
+      cursor: pointer;
+      letter-spacing: 0.08em;
+      transition: transform 0.08s ease, border-color 0.12s ease, background 0.12s ease;
+    }
+    .hud-icon-btn:hover {
+      border-color: #d4cc78;
+      background: rgba(28, 30, 20, 0.94);
+    }
+    .hud-icon-btn:active { transform: scale(0.95); }
+
+    /* Recovered Lore Fragment Panel (bottom-left) */
+    #lore-log {
+      position: absolute;
+      left: 0;
+      bottom: 76px;
+      max-width: min(370px, 44vw);
+      background: rgba(12, 13, 9, 0.88);
+      border: 1px solid rgba(188, 182, 108, 0.36);
+      border-left: 3px solid #b5ae62;
+      padding: 9px 13px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+    #lore-log.visible { opacity: 1; transform: translateY(0); }
+    #lore-header {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #c9c16c;
+      margin-bottom: 3px;
+      text-transform: uppercase;
+    }
+    #lore-body { font-size: 13px; line-height: 1.4; color: #d6d2be; }
+
+    /* Achievement / Cryptic Terminal Toast (top-right below counters) */
+    #hud-toast {
+      position: absolute;
+      right: 0;
+      top: 72px;
+      max-width: min(320px, 42vw);
+      background: rgba(12, 15, 13, 0.92);
+      border: 1px solid rgba(130, 200, 175, 0.48);
+      border-right: 4px solid #6ec7a8;
+      padding: 8px 12px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.72);
+      opacity: 0;
+      transform: translateX(12px);
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+    #hud-toast.visible { opacity: 1; transform: translateX(0); }
+    #toast-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #82d9bc;
+      text-transform: uppercase;
+      margin-bottom: 2px;
+    }
+    #toast-body { font-size: 12px; line-height: 1.35; color: #dce6e0; }
+
+    /* Peripheral Whisper */
+    #whisper-text {
+      position: absolute;
+      left: 50%;
+      bottom: 112px;
+      transform: translateX(-50%);
+      font-size: 15px;
+      font-style: italic;
+      letter-spacing: 0.12em;
+      color: rgba(196, 214, 202, 0.88);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
+      opacity: 0;
+      transition: opacity 0.5s ease;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    #whisper-text.visible { opacity: 1; }
+
+    /* Reactive Center Crosshair */
+    #crosshair-wrap {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    #crosshair {
+      width: 24px;
+      height: 24px;
+      position: relative;
+      transition: transform 0.08s ease;
+    }
+    #crosshair .ch-dot {
+      position: absolute;
+      left: 50%; top: 50%;
+      width: 4px; height: 4px;
+      margin: -2px 0 0 -2px;
+      background: rgba(235, 232, 205, 0.9);
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.95);
+    }
+    #crosshair .ch-arm {
+      position: absolute;
+      background: rgba(235, 232, 205, 0.82);
+      box-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
+      transition: background 0.08s ease;
+    }
+    #crosshair .ch-top { width: 2px; height: 7px; left: 11px; top: 0; }
+    #crosshair .ch-bot { width: 2px; height: 7px; left: 11px; bottom: 0; }
+    #crosshair .ch-left { width: 7px; height: 2px; top: 11px; left: 0; }
+    #crosshair .ch-right { width: 7px; height: 2px; top: 11px; right: 0; }
+
+    #crosshair.target-active { transform: scale(1.32) rotate(45deg); }
+    #crosshair.target-active .ch-dot,
+    #crosshair.target-active .ch-arm { background: #dfd36c; box-shadow: 0 0 8px rgba(218, 208, 98, 0.85); }
+    #crosshair.boss-target .ch-dot,
+    #crosshair.boss-target .ch-arm { background: #ff5845; box-shadow: 0 0 10px rgba(255, 72, 52, 0.95); }
+    #crosshair.hit-flash { transform: scale(1.65) rotate(45deg); }
+    #crosshair.hit-flash .ch-dot,
+    #crosshair.hit-flash .ch-arm { background: #ff4b2b; }
+
+    #target-label {
+      min-height: 22px;
+      padding: 2px 10px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #e8df96;
+      background: rgba(12, 13, 9, 0.82);
+      border: 1px solid rgba(202, 194, 114, 0.45);
+      opacity: 0;
+      transition: opacity 0.08s ease;
+      white-space: nowrap;
+    }
+    #target-label.boss { color: #ff9c8f; border-color: rgba(235, 86, 68, 0.72); }
+    #target-label.visible { opacity: 1; }
+
+    #banner {
+      position: absolute;
+      left: 50%;
+      top: 22%;
+      transform: translate(-50%, -50%) scale(0.92);
+      text-align: center;
+      opacity: 0;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      max-width: 90vw;
+    }
+    #banner.visible { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    #banner-title {
+      font-size: clamp(24px, 4.0vw, 42px);
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #e6dd8e;
+      text-shadow: 0 4px 20px rgba(0, 0, 0, 0.95);
+    }
+    #banner.spooky #banner-title { color: #b5d6cc; }
+    #banner-sub {
+      margin-top: 4px;
+      font-size: clamp(13px, 1.7vw, 17px);
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #e6e1cc;
+      background: rgba(12, 13, 9, 0.84);
+      display: inline-block;
+      padding: 4px 14px;
+      border-top: 2px solid #5bc979;
+    }
+    #banner.spooky #banner-sub { border-top-color: #82a89c; }
+
+    /* Bottom-Center Weapon Dock */
+    #weapon-dock {
+      position: absolute;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .weapon-slot {
+      pointer-events: auto;
+      cursor: pointer;
+      background: rgba(14, 15, 10, 0.82);
+      border: 1px solid rgba(202, 194, 114, 0.25);
+      padding: 8px 14px;
+      min-width: 136px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: border-color 0.12s ease, transform 0.1s ease, background 0.12s ease;
+    }
+    .weapon-slot.active {
+      background: rgba(26, 27, 17, 0.94);
+      border-color: #cfc56e;
+      transform: translateY(-4px);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65), 0 0 12px rgba(202, 194, 114, 0.22);
+    }
+    .weapon-key {
+      width: 24px; height: 24px;
+      display: grid; place-items: center;
+      background: rgba(202, 194, 114, 0.18);
+      border: 1px solid rgba(202, 194, 114, 0.55);
+      color: #e8df96; font-size: 13px; font-weight: 700; flex-shrink: 0;
+    }
+    .weapon-info { display: flex; flex-direction: column; line-height: 1.15; }
+    .weapon-name { font-size: 14px; font-weight: 700; color: #f0ecd6; letter-spacing: 0.05em; }
+    .weapon-tag { font-size: 11px; color: #9e9b84; letter-spacing: 0.06em; text-transform: uppercase; }
+
+    #lock-hint {
+      position: absolute;
+      left: 50%;
+      bottom: 68px;
+      transform: translateX(-50%);
+      background: rgba(12, 13, 9, 0.86);
+      border: 1px solid rgba(202, 194, 114, 0.42);
+      padding: 5px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #dbd38c;
+      display: none;
+      white-space: nowrap;
+    }
+    #lock-hint.visible { display: block; }
+
+    /* Wall Message Inspection Transcript (diegetic readable overlay when looking at walls) */
+    #wall-inspect {
+      position: absolute;
+      left: 50%;
+      bottom: 84px;
+      transform: translateX(-50%);
+      max-width: min(460px, 84vw);
+      background: rgba(10, 11, 8, 0.92);
+      border: 1px solid rgba(202, 194, 114, 0.55);
+      border-left: 4px solid #cfc56e;
+      padding: 10px 16px;
+      text-align: center;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.82);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease;
+    }
+    #wall-inspect.visible { opacity: 1; }
+    #wall-inspect.memory { border-color: rgba(235, 68, 52, 0.78); border-left-color: #ff4638; background: rgba(20, 6, 6, 0.94); }
+    #wall-inspect-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: #c9c16c;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    #wall-inspect.memory #wall-inspect-label { color: #ff6b5c; }
+    #wall-inspect-body {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.4;
+      color: #f0ecd6;
+      white-space: pre-line;
+    }
+
+    /* Wrong-Sequence Rubik's Cube Punishment Countdown */
+    #punishment-bar {
+      position: absolute;
+      left: 50%;
+      top: 76px;
+      transform: translateX(-50%);
+      background: rgba(28, 6, 6, 0.94);
+      border: 1px solid rgba(255, 72, 56, 0.85);
+      border-top: 3px solid #ff3b2f;
+      padding: 8px 18px;
+      text-align: center;
+      box-shadow: 0 0 28px rgba(220, 32, 24, 0.55);
+      display: none;
+      max-width: 88vw;
+    }
+    #punishment-bar.visible { display: block; }
+    #punishment-timer {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #ff5648;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+    }
+    #punishment-reason {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #f2deda;
+      margin-top: 2px;
+      text-transform: uppercase;
+    }
+
+    #screen-flash {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 8;
+      transition: opacity 0.28s ease;
+    }
+
+    /* Full-Screen Blackout Overlay (Displacement & Room 100 Wrong Answer) */
+    #blackout-overlay {
+      position: fixed;
+      inset: 0;
+      background: #000000;
+      z-index: 35;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      pointer-events: none;
+    }
+    #blackout-overlay.visible {
+      display: flex;
+      pointer-events: auto;
+    }
+    #blackout-text {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: clamp(20px, 3.6vw, 38px);
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #e6e3d3;
+      text-align: center;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      text-shadow: 0 0 18px rgba(255, 255, 255, 0.18);
+    }
+    #blackout-text.visible { opacity: 1; }
+
+    /* Overlays & Modals */
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at center, rgba(12, 13, 8, 0.25) 0%, rgba(7, 8, 5, 0.78) 100%);
+      pointer-events: auto;
+      z-index: 20;
+    }
+    .overlay-screen.visible { display: flex; }
+
+    .title-frame {
+      text-align: center;
+      max-width: 600px;
+      width: 100%;
+      padding: 26px 28px;
+      background: rgba(12, 13, 9, 0.92);
+      border: 1px solid rgba(202, 194, 114, 0.55);
+      border-top: 5px solid #c9c069;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.88);
+    }
+
+    .modal-panel {
+      text-align: left;
+      max-width: 560px;
+      width: 100%;
+      max-height: 82dvh;
+      display: flex;
+      flex-direction: column;
+      padding: 20px 22px;
+      background: rgba(11, 12, 9, 0.96);
+      border: 1px solid rgba(202, 194, 114, 0.55);
+      border-top: 4px solid #c9c069;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.92);
+    }
+
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(202, 194, 114, 0.24);
+    }
+    .modal-title {
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #e8df96;
+      text-transform: uppercase;
+    }
+
+    .slider-row {
+      display: grid;
+      grid-template-columns: 140px 1fr 44px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      color: #d6d2be;
+    }
+    .slider-row input[type="range"] {
+      width: 100%;
+      accent-color: #cfc56e;
+      cursor: pointer;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 8px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(202, 194, 114, 0.18);
+      font-size: 13px;
+      color: #d6d2be;
+    }
+    .toggle-row input { width: 18px; height: 18px; accent-color: #cfc56e; cursor: pointer; }
+
+    #archive-content {
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .archive-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .stat-box {
+      background: rgba(24, 25, 18, 0.9);
+      border: 1px solid rgba(202, 194, 114, 0.25);
+      padding: 8px;
+      text-align: center;
+    }
+    .stat-val { font-size: 16px; font-weight: 700; color: #e8df96; }
+    .stat-lbl { font-size: 10px; color: #a4a08a; text-transform: uppercase; letter-spacing: 0.06em; }
+    .archive-section-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #c2ba68;
+      margin: 12px 0 8px;
+      text-transform: uppercase;
+    }
+    .ach-list, .lore-list { display: flex; flex-direction: column; gap: 6px; }
+    .ach-item {
+      display: flex; align-items: center; gap: 10px;
+      background: rgba(20, 21, 16, 0.85);
+      border: 1px solid rgba(202, 194, 114, 0.16);
+      padding: 7px 10px;
+      opacity: 0.65;
+    }
+    .ach-item.unlocked { opacity: 1; border-color: rgba(110, 199, 168, 0.55); }
+    .ach-badge {
+      font-size: 10px; font-weight: 700; padding: 2px 6px;
+      background: rgba(202, 194, 114, 0.16); color: #b4b09b;
+      min-width: 68px; text-align: center;
+    }
+    .ach-item.unlocked .ach-badge { background: rgba(91, 201, 121, 0.24); color: #84e8a0; }
+    .ach-title { font-size: 13px; font-weight: 700; color: #f0ecd6; }
+    .ach-desc { font-size: 11px; color: #a8a48e; }
+    .lore-entry {
+      background: rgba(20, 21, 16, 0.9);
+      border-left: 3px solid #b5ae62;
+      padding: 8px 10px;
+    }
+    .lore-entry-head { font-size: 11px; font-weight: 700; color: #d6cc76; letter-spacing: 0.1em; }
+    .lore-entry-body { font-size: 12px; color: #cfcab6; line-height: 1.4; margin-top: 2px; }
+
+    .title-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #c2ba68;
+      margin-bottom: 6px;
+    }
+    .title-main {
+      margin: 0;
+      font-size: clamp(30px, 5.5vw, 52px);
+      font-weight: 700;
+      line-height: 1.0;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #f0ecd6;
+      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.92);
+    }
+    .title-main span { color: #d6cb65; }
+    .title-sub {
+      margin: 12px 0 18px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #c4c0ab;
+    }
+
+    .btn-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn-primary {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #11120a;
+      background: linear-gradient(180deg, #ded578 0%, #aba148 100%);
+      border: 1px solid #f2ecab;
+      padding: 12px 26px;
+      min-height: 46px;
+      cursor: pointer;
+      box-shadow: 0 6px 22px rgba(171, 161, 72, 0.28);
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-secondary {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #e6e1cc;
+      background: rgba(24, 25, 18, 0.92);
+      border: 1px solid rgba(202, 194, 114, 0.45);
+      padding: 10px 18px;
+      min-height: 44px;
+      cursor: pointer;
+    }
+
+    .controls-strip {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(202, 194, 114, 0.18);
+      font-size: 13px;
+      color: #a6a38d;
+      line-height: 1.5;
+    }
+    .controls-strip strong { color: #e2d988; }
+
+    @media (max-width: 860px), (pointer: coarse) {
+      #hud { padding-left: 44px; }
+      .hud-plate { padding: 6px 10px; }
+      #hud-room { font-size: 15px; }
+      #hud-theme { font-size: 10px; }
+      .hud-counter-plate { padding: 6px 10px; min-width: 92px; }
+      #hud-remaining { font-size: 15px; }
+      .weapon-slot { min-width: 104px; padding: 6px 10px; }
+      .weapon-name { font-size: 13px; }
+      .weapon-tag { display: none; }
+      #lock-hint { display: none !important; }
+      #wall-inspect { bottom: 64px; padding: 7px 11px; max-width: 88vw; }
+      #wall-inspect-body { font-size: 11px; }
+      #punishment-bar { top: 62px; padding: 6px 12px; }
+      #punishment-timer { font-size: 15px; }
+      #lore-log {
+        bottom: 60px; top: auto; left: 0;
+        max-width: min(250px, 34vw); padding: 6px 9px;
+      }
+      #lore-header { font-size: 10px; }
+      #lore-body { font-size: 11px; line-height: 1.3; }
+      #hud-toast {
+        bottom: 60px; top: auto; right: 0;
+        max-width: min(230px, 32vw); padding: 6px 9px;
+      }
+      #toast-title { font-size: 10px; }
+      #toast-body { font-size: 11px; line-height: 1.3; }
+      #banner { top: 26%; }
+      #banner-title { font-size: 20px; }
+      #banner-sub { font-size: 11px; padding: 3px 10px; }
+      #whisper-text { bottom: 132px; font-size: 12px; }
+      .archive-stats-grid { grid-template-columns: repeat(2, 1fr); }
+      .title-frame { padding: 18px 20px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="vignette"></div>
+  <div id="screen-flash"></div>
+  <div id="blackout-overlay"><div id="blackout-text"></div></div>
+
+  <div id="ui-root">
+    <!-- Active Gameplay HUD -->
+    <div id="hud">
+      <div class="hud-top">
+        <div class="hud-plate">
+          <div class="hud-room-row">
+            <span id="hud-room">ROOM 1 / 100</span>
+            <span id="hud-theme">THE WELCOME HALL</span>
+          </div>
+        </div>
+        <div class="hud-right-group">
+          <div class="hud-counter-plate" id="hud-counter-plate">
+            <div id="hud-remaining">ITEMS: 0</div>
+            <div id="hud-score">BROKEN: 0 • 0</div>
+          </div>
+          <button id="btn-archive" class="hud-icon-btn" type="button" aria-label="Stats and Log">STATS</button>
+          <button id="btn-audio" class="hud-icon-btn" type="button" aria-label="Audio Settings">AUDIO</button>
+          <button id="btn-mute" class="hud-icon-btn" type="button" aria-label="Toggle Sound">SFX</button>
+        </div>
+      </div>
+
+      <div id="punishment-bar">
+        <div id="punishment-timer">7.4s</div>
+        <div id="punishment-reason"></div>
+      </div>
+
+      <div id="lore-log">
+        <div id="lore-header">ROOM 01</div>
+        <div id="lore-body"></div>
+      </div>
+
+      <div id="hud-toast">
+        <div id="toast-title">UNLOCKED</div>
+        <div id="toast-body">First Impact</div>
+      </div>
+
+      <div id="whisper-text"></div>
+
+      <div id="wall-inspect">
+        <div id="wall-inspect-label">WALL MARKING</div>
+        <div id="wall-inspect-body"></div>
+      </div>
+
+      <div id="crosshair-wrap">
+        <div id="crosshair">
+          <span class="ch-dot"></span>
+          <span class="ch-arm ch-top"></span>
+          <span class="ch-arm ch-bot"></span>
+          <span class="ch-arm ch-left"></span>
+          <span class="ch-arm ch-right"></span>
+        </div>
+        <div id="target-label"></div>
+      </div>
+
+      <div id="banner">
+        <div id="banner-title">ROOM CLEARED</div>
+        <div id="banner-sub">EXIT DOOR UNLOCKED</div>
+      </div>
+
+      <div id="lock-hint">CLICK VIEW TO AIM • LEFT-CLICK SMASH • 1/2 OR Q SWAP WEAPON</div>
+
+      <div id="weapon-dock">
+        <div class="weapon-slot active" id="slot-bat" data-weapon="bat">
+          <div class="weapon-key">1</div>
+          <div class="weapon-info">
+            <span class="weapon-name">BASEBALL BAT</span>
+            <span class="weapon-tag">FAST SWING</span>
+          </div>
+        </div>
+        <div class="weapon-slot" id="slot-hammer" data-weapon="hammer">
+          <div class="weapon-key">2</div>
+          <div class="weapon-info">
+            <span class="weapon-name">SLEDGEHAMMER</span>
+            <span class="weapon-tag">HEAVY IMPACT</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Audio Settings Modal -->
+    <div id="audio-modal" class="overlay-screen">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <div class="modal-title">Audio Settings</div>
+          <button id="btn-close-audio" class="btn-secondary" type="button">RESUME</button>
+        </div>
+        <div class="slider-row">
+          <label for="slider-master">Master Volume</label>
+          <input id="slider-master" type="range" min="0" max="100" value="85">
+          <span id="slider-master-val">85%</span>
+        </div>
+        <div class="slider-row">
+          <label for="slider-music">Music</label>
+          <input id="slider-music" type="range" min="0" max="100" value="55">
+          <span id="slider-music-val">55%</span>
+        </div>
+        <div class="slider-row">
+          <label for="slider-ambient">Room Ambience</label>
+          <input id="slider-ambient" type="range" min="0" max="100" value="78">
+          <span id="slider-ambient-val">78%</span>
+        </div>
+        <div class="slider-row">
+          <label for="slider-effects">Destruction SFX</label>
+          <input id="slider-effects" type="range" min="0" max="100" value="90">
+          <span id="slider-effects-val">90%</span>
+        </div>
+        <div class="slider-row">
+          <label for="slider-spatial">3D Spatial Audio</label>
+          <input id="slider-spatial" type="range" min="0" max="100" value="95">
+          <span id="slider-spatial-val">95%</span>
+        </div>
+        <div class="toggle-row">
+          <label for="toggle-headphone">Headphone HRTF 3D Audio</label>
+          <input id="toggle-headphone" type="checkbox" checked>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stats & Room Log Modal -->
+    <div id="archive-modal" class="overlay-screen">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <div class="modal-title">Destruction Stats &amp; Room Log</div>
+          <button id="btn-close-archive" class="btn-secondary" type="button">RESUME</button>
+        </div>
+        <div id="archive-content"></div>
+      </div>
+    </div>
+
+    <!-- Title Overlay (100% normal stress-relief destruction presentation — NO horror exposition!) -->
+    <div id="title-overlay" class="overlay-screen visible">
+      <div class="title-frame">
+        <div class="title-kicker">100 ROOMS OF TOTAL DESTRUCTION</div>
+        <h1 class="title-main">ROOM SMASH <span>100</span></h1>
+        <p class="title-sub">
+          Pick up a baseball bat or heavy sledgehammer and wreck your way through 100 unique rooms. Shatter televisions, appliances, glass, and furniture with full 3D physics—clear the room and walk through the next door.
+        </p>
+        <div class="btn-row">
+          <button id="btn-play" class="btn-primary" type="button">ENTER ROOM 1</button>
+          <button id="btn-continue" class="btn-secondary" type="button" style="display:none;">CONTINUE</button>
+        </div>
+        <div class="controls-strip" id="controls-copy">
+          <strong>WASD</strong> Move • <strong>Mouse</strong> Look • <strong>Left-Click</strong> Smash • <strong>1 / 2 / Q</strong> Swap Weapon • <strong>Space</strong> Jump
+        </div>
+      </div>
+    </div>
+
+    <!-- Victory Overlay (Room 100 Cleared) -->
+    <div id="victory-overlay" class="overlay-screen">
+      <div class="title-frame">
+        <div class="title-kicker">ROOM 100 COMPLETE</div>
+        <h1 class="title-main">YOU <span>REMEMBERED</span></h1>
+        <p class="title-sub" id="victory-stats">You answered the final room and stepped through the last door.</p>
+        <div class="btn-row">
+          <button id="btn-restart" class="btn-primary" type="button">PLAY AGAIN</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="dist/bundle.js"></script>
+</body>
+</html>
