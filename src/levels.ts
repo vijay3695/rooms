@@ -456,6 +456,7 @@ export function generateRoomSpec(
   level: number,
   returnCount = 0,
   ledger?: PlayerHistoryLedger | null,
+  collectedLoreIds?: ReadonlySet<string>,
 ): RoomSpec {
   const clamped = Math.max(1, Math.min(100, Math.floor(level)));
   const entry = getRoomCatalogEntry(clamped);
@@ -591,25 +592,32 @@ export function generateRoomSpec(
     let placed = false;
 
     if (item.hidesClue) {
-      const targetX = halfW - radius - 0.18;
-      for (const zTry of [1.2, -1.6, 2.4, -2.6, 0.2]) {
-        if (isValidSpot(targetX, zTry, radius, false)) {
-          props.push({
-            kind: item.kind,
-            x: Math.round(targetX * 100) / 100,
-            z: Math.round(zTry * 100) / 100,
-            rotY: -Math.PI * 0.5,
-            hp: meta.baseHp + (meta.baseHp >= 2 ? hpBonus : 0),
-            role: item.role,
-            sequenceIndex: item.seqIdx,
-            hidesClueId: 'hidden_clue',
-          });
-          hiddenClueWallPos = {
-            wall: 'east',
-            offsetAlongWall: Math.max(-0.42, Math.min(0.42, zTry / Math.max(1, depth))),
-          };
-          placed = true;
-          break;
+      const wallCandidates: Array<{ wall: WallSide; x: number; rotY: number }> = [
+        { wall: 'east', x: halfW - radius - 0.28, rotY: -Math.PI * 0.5 },
+        { wall: 'west', x: -halfW + radius + 0.28, rotY: Math.PI * 0.5 },
+      ];
+      const usableSpan = Math.max(1, depth - 3.2);
+      for (const wc of wallCandidates) {
+        if (placed) break;
+        for (const zTry of [1.2, -1.6, 2.4, -2.6, 0.2]) {
+          if (isValidSpot(wc.x, zTry, radius, false)) {
+            props.push({
+              kind: item.kind,
+              x: Math.round(wc.x * 100) / 100,
+              z: Math.round(zTry * 100) / 100,
+              rotY: wc.rotY,
+              hp: meta.baseHp + (meta.baseHp >= 2 ? hpBonus : 0),
+              role: item.role,
+              sequenceIndex: item.seqIdx,
+              hidesClueId: 'hidden_clue',
+            });
+            hiddenClueWallPos = {
+              wall: wc.wall,
+              offsetAlongWall: Math.max(-0.5, Math.min(0.5, zTry / usableSpan)),
+            };
+            placed = true;
+            break;
+          }
         }
       }
     }
@@ -642,7 +650,7 @@ export function generateRoomSpec(
             hp: meta.baseHp + (meta.baseHp >= 2 ? hpBonus : 0),
             role: item.role,
             sequenceIndex: item.seqIdx,
-            hidesClueId: item.hidesClue ? 'hidden_clue' : undefined,
+            hidesClueId: item.hidesClue && hiddenClueWallPos ? 'hidden_clue' : undefined,
           });
           placed = true;
           break;
@@ -700,7 +708,7 @@ export function generateRoomSpec(
         clamped,
         isDeceptive,
       );
-      const primaryBehaviors = ['fade_in', 'stain_to_text', 'fade_in'] as const;
+      const primaryBehaviors = ['fade_in', 'stain_to_text', 'flicker_reveal', 'fade_in'] as const;
       wallMessages.push({
         id: 'primary_msg',
         text: primaryText,
@@ -831,28 +839,30 @@ export function generateRoomSpec(
   const colIdx = collectibleLevels.indexOf(clamped);
   if (colIdx !== -1 && colIdx < COLLECTIBLE_LORE_POOL.length) {
     const frag = COLLECTIBLE_LORE_POOL[colIdx];
-    const wardrobe = props.find((p) => p.kind === 'wardrobe' && !p.hidesClueId);
-    if (wardrobe) {
-      wardrobe.hidesSecret = true;
-      collectible = {
-        id: frag.id,
-        kind: frag.kind || 'document',
-        title: frag.header,
-        body: frag.body,
-        x: wardrobe.x,
-        z: wardrobe.z,
-        hiddenBehindWardrobe: true,
-      };
-    } else {
-      const side = rng() < 0.5 ? -1 : 1;
-      collectible = {
-        id: frag.id,
-        kind: frag.kind || 'document',
-        title: frag.header,
-        body: frag.body,
-        x: Math.round(side * (halfW - 1.15) * 100) / 100,
-        z: Math.round((-halfD * 0.3 + rng() * halfD * 0.45) * 100) / 100,
-      };
+    if (!collectedLoreIds?.has(frag.id)) {
+      const wardrobe = props.find((p) => p.kind === 'wardrobe' && !p.hidesClueId);
+      if (wardrobe) {
+        wardrobe.hidesSecret = true;
+        collectible = {
+          id: frag.id,
+          kind: frag.kind || 'document',
+          title: frag.header,
+          body: frag.body,
+          x: wardrobe.x,
+          z: wardrobe.z,
+          hiddenBehindWardrobe: true,
+        };
+      } else {
+        const side = rng() < 0.5 ? -1 : 1;
+        collectible = {
+          id: frag.id,
+          kind: frag.kind || 'document',
+          title: frag.header,
+          body: frag.body,
+          x: Math.round(side * (halfW - 1.15) * 100) / 100,
+          z: Math.round((-halfD * 0.3 + rng() * halfD * 0.45) * 100) / 100,
+        };
+      }
     }
   }
 

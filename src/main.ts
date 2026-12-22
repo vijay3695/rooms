@@ -234,22 +234,24 @@ class RoomSmashGame {
     this.camera.add(this.weaponVM.root);
     this.ready = true;
 
-    loadSaveData().then((saved) => {
-      this.saveData = saved;
-      this.highestLevel = saved.highestLevel;
-      this.lastCheckpoint = saved.lastCheckpoint;
-      this.roomsCleared = saved.roomsCleared;
-      this.secretsFound = saved.secretsFound;
-      this.rareEventsSeen = saved.rareEventsSeen;
-      this.totalDeaths = saved.totalDeaths;
-      this.roomDeaths = { ...saved.roomDeaths };
-      this.collectedLoreIds = new Set(saved.collectedLoreIds);
-      this.unlockedAchievements = new Set(saved.achievements);
-      this.audio.applySettings(saved.audioSettings);
-      this.hud.syncAudioSettingsUI(saved.audioSettings);
-      this.hud.setContinueLevel(saved.currentLevel);
-    });
-    void this.ledger.load();
+    const [saved] = await Promise.all([loadSaveData(), this.ledger.load()]);
+    this.saveData = saved;
+    this.highestLevel = saved.highestLevel;
+    this.lastCheckpoint = saved.lastCheckpoint;
+    this.roomsCleared = saved.roomsCleared;
+    this.secretsFound = saved.secretsFound;
+    this.rareEventsSeen = saved.rareEventsSeen;
+    this.totalDeaths = saved.totalDeaths;
+    this.roomDeaths = { ...saved.roomDeaths };
+    this.collectedLoreIds = new Set(saved.collectedLoreIds);
+    this.unlockedAchievements = new Set(saved.achievements);
+    this.audio.applySettings(saved.audioSettings);
+    this.hud.syncAudioSettingsUI(saved.audioSettings);
+    const activeDisp = this.ledger.getDisplacementState();
+    if (typeof activeDisp?.room100ResumeIndex === 'number') {
+      this.room100ResumeIndex = activeDisp.room100ResumeIndex;
+    }
+    this.hud.setContinueLevel(activeDisp ? activeDisp.interruptedLevel : saved.currentLevel);
 
     registerAutoSave(() => {
       void this.ledger.persist();
@@ -305,27 +307,30 @@ class RoomSmashGame {
 
     this.hud.btnPlay.addEventListener('click', () => {
       this.audio.unlock();
-      this.score = 0;
-      this.totalSmashed = 0;
-      this.room100ResumeIndex = 0;
-      this.ledger.resetForNewRun();
-      this.startPlaying(1);
+      this.startNewRun();
     });
 
     this.hud.btnContinue.addEventListener('click', () => {
       this.audio.unlock();
       this.score = this.saveData.score;
       this.totalSmashed = this.saveData.totalSmashed;
-      this.startPlaying(this.saveData.currentLevel);
+      const disp = this.ledger.getDisplacementState();
+      if (disp) {
+        if (typeof disp.room100ResumeIndex === 'number') {
+          this.room100ResumeIndex = disp.room100ResumeIndex;
+        }
+        const dispTarget =
+          disp.visitedDisplacementRooms[disp.visitedDisplacementRooms.length - 1] ??
+          Math.max(1, disp.interruptedLevel - 1);
+        this.startPlaying(dispTarget);
+      } else {
+        this.startPlaying(this.saveData.currentLevel);
+      }
     });
 
     this.hud.btnRestart.addEventListener('click', () => {
       this.audio.unlock();
-      this.score = 0;
-      this.totalSmashed = 0;
-      this.room100ResumeIndex = 0;
-      this.ledger.resetForNewRun();
-      this.startPlaying(1);
+      this.startNewRun();
     });
 
     this.hud.btnMute.addEventListener('click', (e) => {
@@ -405,7 +410,7 @@ class RoomSmashGame {
       if (this.screen !== 'playing' || this.paused) {
         if (this.screen === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
           this.audio.unlock();
-          this.startPlaying(1);
+          this.startNewRun();
         }
         return;
       }
@@ -443,6 +448,19 @@ class RoomSmashGame {
     const sens = 0.0024;
     this.yaw -= dx * sens;
     this.pitch = Math.max(-1.35, Math.min(1.25, this.pitch - dy * sens));
+  }
+
+  private startNewRun(): void {
+    this.score = 0;
+    this.totalSmashed = 0;
+    this.roomsCleared = 0;
+    this.lastCheckpoint = 1;
+    this.roomDeaths = {};
+    this.room100ResumeIndex = 0;
+    this.ledger.resetForNewRun();
+    this.saveData = this.buildSaveData();
+    void writeSaveData(this.saveData);
+    this.startPlaying(1);
   }
 
   private startPlaying(startLevel: number): void {
@@ -489,7 +507,7 @@ class RoomSmashGame {
 
     const disp = this.ledger.getDisplacementState();
     const returnCount = (this.roomDeaths[String(targetLevel)] ?? 0) + (disp ? 1 : 0);
-    const spec = generateRoomSpec(targetLevel, returnCount, this.ledger);
+    const spec = generateRoomSpec(targetLevel, returnCount, this.ledger, this.collectedLoreIds);
     const room = buildRoom(spec, this.assets, this.world);
     this.currentRoom = room;
     this.scene.add(room.group);
@@ -580,11 +598,7 @@ class RoomSmashGame {
         }
       } else if (returnCount > 0) {
         // Subtle return atmosphere — NEVER explains why or reveals the sequence!
-        if (disp) {
-          this.hud.showBanner(`ROOM ${targetLevel}`, spec.roomName, 2.2, true);
-        } else {
-          this.hud.showBanner(`ROOM ${targetLevel}`, spec.roomName, 2.2, true);
-        }
+        this.hud.showBanner(`ROOM ${targetLevel}`, spec.roomName, 2.2, true);
       } else {
         const lore = getLoreForLevel(targetLevel);
         if (lore) {
@@ -600,6 +614,14 @@ class RoomSmashGame {
           );
         }
       }
+
+      const savedLevel = disp ? disp.interruptedLevel : this.level;
+      this.saveData = {
+        ...this.buildSaveData(),
+        currentLevel: savedLevel,
+        lastCheckpoint: disp ? this.lastCheckpoint : savedLevel,
+      };
+      void writeSaveData(this.saveData);
     }
   }
 
@@ -1027,6 +1049,7 @@ class RoomSmashGame {
       visitedDisplacementRooms: [destination],
       reason,
       targetHistoryLevel: explicitTargetLevel,
+      room100ResumeIndex: reason === 'room100_memory_fail' ? this.room100ResumeIndex : undefined,
     };
     this.ledger.setDisplacementState(state);
 
@@ -1077,8 +1100,15 @@ class RoomSmashGame {
         const key = String(this.level);
         this.roomDeaths[key] = (this.roomDeaths[key] ?? 0) + 1;
         this.unlockAchievement('room_remembers');
-        void writeSaveData(this.buildSaveData());
-        this.loadRoom(this.lastCheckpoint, true);
+        const activeDisp = this.ledger.getDisplacementState();
+        this.saveData = {
+          ...this.buildSaveData(),
+          currentLevel: activeDisp ? activeDisp.interruptedLevel : this.level,
+          lastCheckpoint: activeDisp ? this.lastCheckpoint : this.level,
+        };
+        void writeSaveData(this.saveData);
+        const respawnLevel = activeDisp ? this.level : this.lastCheckpoint;
+        this.loadRoom(respawnLevel, true);
       },
       getPlayerPos: () => this.playerPos,
       setPlayerPos: (x: number, y: number, z: number) => {
@@ -1382,6 +1412,9 @@ class RoomSmashGame {
 
     this.camera.getWorldDirection(this.tmpDir);
     let anyGazingAtHidden = false;
+    const isLightFlickering =
+      this.powerOutageTimer > 0 ||
+      this.currentRoom.fixtures.some((f) => f.flickerTimer > 0);
 
     for (const wm of this.currentRoom.wallMessages) {
       const mat = wm.mesh.material as THREE.MeshBasicMaterial;
@@ -1389,6 +1422,13 @@ class RoomSmashGame {
         wm.currentOpacity = Math.max(0, wm.currentOpacity - dt * 3.0);
         mat.opacity = wm.currentOpacity;
         wm.mesh.visible = wm.currentOpacity > 0.015;
+        continue;
+      }
+
+      if (wm.id === 'screen_clue') {
+        wm.currentOpacity = 1.0;
+        mat.opacity = 1.0;
+        wm.mesh.visible = true;
         continue;
       }
 
@@ -1415,6 +1455,9 @@ class RoomSmashGame {
         wm.seenDuration += dt;
         if (wm.gazeBehavior === 'brief_flash' && wm.seenDuration > 2.4) {
           targetOpacity = 0.0;
+        } else if (wm.gazeBehavior === 'flicker_reveal') {
+          targetOpacity = isLightFlickering ? 0.92 : 0.24;
+          if (isLightFlickering) anyGazingAtHidden = true;
         } else {
           targetOpacity = 0.90;
           if (wm.gazeBehavior !== 'always_subtle') {
@@ -1980,7 +2023,10 @@ class RoomSmashGame {
     if (this.playerPos.z < this.currentRoom.exitZ && Math.abs(this.playerPos.x) < 0.95) {
       if (this.level >= 100) {
         this.screen = 'victory';
+        this.room100ResumeIndex = 0;
         this.ledger.setDisplacementState(null);
+        this.saveData = this.buildSaveData();
+        void writeSaveData(this.saveData);
         if (document.pointerLockElement === this.canvas) {
           document.exitPointerLock?.();
         }

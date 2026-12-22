@@ -299,5 +299,8 @@ export function getEscalatedRoomStory(entry: RoomCatalogEntry): string {
     };
     return normalDescriptions[entry.level] ?? entry.story;
   }
+  if (entry.level === 100) {
+    return 'An empty, distorted chamber. No noise. No shadows. Only what you brought with you.';
+  }
   return entry.story;
 }
